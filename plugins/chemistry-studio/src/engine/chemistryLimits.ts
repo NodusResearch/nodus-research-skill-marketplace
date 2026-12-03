@@ -80,6 +80,12 @@ export const SCHEMA_CEILINGS = {
   steps: 512,
   stepChars: 64_000,
   labelsPerStep: 128,
+  /** check-compatibility: one entry per route step. This is the AUDIT's ceiling, not verify-route's
+   *  — the compatibility check is run on the steps the audit just checked, and 24 here (a
+   *  first-draft number, never the engine's limit) silently cut a 39-statement peptide program to
+   *  its first 24 steps while the audit on the same route ran to 96. The app's `MAX_ROUTE_STEPS`
+   *  is this number, and `src/worker.ts` and `python/reactions_worker.py` slice with it. */
+  compatibilitySteps: 96,
 } as const;
 
 export const REACTION_CHARS_CEILING = SCHEMA_CEILINGS.stepChars;

@@ -19,6 +19,14 @@ import { maxSpeciesPerStep, maxSpeciesTotal, maxSteps, type ChemistryCapBudget }
 // cap itself: the figure above was sized for one target, and a longer one needs room without
 // anybody picking a new constant for it.
 const MAX_STEPS_FLOOR = 96;
+
+/** How many steps one audit accepts this turn: the floor above, raised by the turn's context
+ *  window and capped by the schema. Exported so the worker can refuse an over-long program BEFORE
+ *  executing it, against the same number this function would otherwise throw at. Read from here
+ *  rather than restated, so the intake refusal and the audit's own throw can never name different
+ *  limits for the same turn. */
+export const routeStepCeiling = (budget?: ChemistryCapBudget): number => Math.max(MAX_STEPS_FLOOR, maxSteps(budget));
+
 // A backstop against pathological input, not a chemistry constraint. A named salt expands to
 // its ions in the equation (`sodium dichromate` is three components), so a legitimate redox
 // step can exceed a tight per-step limit; the application caps the author's labels per step
@@ -269,17 +277,25 @@ async function invertedConfiguration(reactants: RouteSpeciesSummary[], products:
       // The one centre on the right this one became: most branches agreeing, and no tie.
       let best: { product: (typeof right)[number]; b: number; order: number[]; agreement: number } | null = null;
       let tied = false;
+      let desulfurized = false;
       for (const product of right) {
         for (const b of centres(product.graph)) {
           if (used.has(`${right.indexOf(product)}:${b}`)) continue;
           const atomA = source.graph.atoms[a], atomB = product.graph.atoms[b];
           if (atomA.z !== atomB.z || atomA.hydrogens !== atomB.hydrogens) continue;
+          if (cysToAlaCentre(source.graph, a, product.graph, b)
+              || nAcylatedCentre(source.graph, a, product.graph, b)) {
+            used.add(`${right.indexOf(product)}:${b}`);
+            desulfurized = true;
+            break;
+          }
           const placement = placeNeighbours(source.graph, a, product.graph, b);
           if (!placement || placement.agreement < 2) continue;
           if (!best || placement.agreement > best.agreement) { best = { product, b, ...placement }; tied = false; }
           else if (placement.agreement === best.agreement) tied = true;
         }
       }
+      if (desulfurized) continue;
       if (!best || tied) { unplaced.push(source.graph.cip.get(a) ?? '?'); continue; }
       used.add(`${right.indexOf(best.product)}:${best.b}`);
       // The tags are relative to each atom's neighbour order, so the arrangement survived when the
@@ -699,6 +715,49 @@ async function checkSkeleton(step: RouteStepAudit, declared: { rearrangement: bo
   return null;
 }
 
+/** Whether a centre is the Cys alpha carbon on the left and the Ala alpha carbon on the right.
+ *
+ *  Desulfurisation replaces the Cβ–S branch with a Cβ–H3 branch. The alpha geometry is untouched,
+ *  but CIP ranks the new methyl above the old CH2SH and the letter changes from R/S to its
+ *  opposite. Treat this one curated transformation as stereo-preserving when every OTHER branch
+ *  agrees; without it the audit calls a correct Cys→Ala step an inversion.
+ */
+/** Whether a centre is an alpha carbon whose free N-terminal amine became an amide.
+ *
+ *  Native chemical ligation acylates the acceptor Cys N-terminus. The alpha geometry is unchanged;
+ *  CIP only sees a different N-substituent. Match the other branches and treat this as preserved.
+ */
+function nAcylatedCentre(left: StereoGraph, a: number, right: StereoGraph, b: number): boolean {
+  const leftN = left.neighbours[a].find((entry) => left.atoms[entry.atom].z === 7
+    && left.atoms[entry.atom].hydrogens >= 2);
+  const rightN = right.neighbours[b].find((entry) => right.atoms[entry.atom].z === 7
+    && right.atoms[entry.atom].hydrogens <= 1
+    && right.neighbours[entry.atom].some((neighbour) => right.atoms[neighbour.atom].z === 6
+      && right.neighbours[neighbour.atom].some((oxygen) => right.atoms[oxygen.atom].z === 8)));
+  if (!leftN || !rightN) return false;
+  const signature = (graph: StereoGraph, centre: number, skip: number): string =>
+    graph.neighbours[centre]
+      .filter((entry) => entry.atom !== skip)
+      .map((entry) => `${graph.atoms[entry.atom].z}:${graph.atoms[entry.atom].hydrogens}`)
+      .sort().join(',');
+  return signature(left, a, leftN.atom) === signature(right, b, rightN.atom);
+}
+
+function cysToAlaCentre(left: StereoGraph, a: number, right: StereoGraph, b: number): boolean {
+  const leftCarbon = left.neighbours[a].find((entry) => left.atoms[entry.atom].z === 6
+    && left.neighbours[entry.atom].some((neighbour) => left.atoms[neighbour.atom].z === 16));
+  const rightCarbon = right.neighbours[b].find((entry) => right.atoms[entry.atom].z === 6
+    && right.atoms[entry.atom].hydrogens === 3
+    && !right.neighbours[entry.atom].some((neighbour) => right.atoms[neighbour.atom].z === 16));
+  if (!leftCarbon || !rightCarbon) return false;
+  const signature = (graph: StereoGraph, centre: number, skip: number): string =>
+    graph.neighbours[centre]
+      .filter((entry) => entry.atom !== skip)
+      .map((entry) => `${graph.atoms[entry.atom].z}:${graph.atoms[entry.atom].hydrogens}`)
+      .sort().join(',');
+  return signature(left, a, leftCarbon.atom) === signature(right, b, rightCarbon.atom);
+}
+
 function stereoChoiceOf(value: StereoChoice | number | null | undefined): StereoChoice | null {
   if (typeof value === 'number') return value >= 0 ? { open: value, mirrorOnly: value === 1 } : null;
   if (value && typeof value === 'object' && typeof value.open === 'number' && value.open >= 0) return { open: value.open, mirrorOnly: value.mirrorOnly === true };
@@ -706,7 +765,7 @@ function stereoChoiceOf(value: StereoChoice | number | null | undefined): Stereo
 }
 
 export async function auditRoute(input: RouteAuditInput, budget?: ChemistryCapBudget): Promise<RouteAudit> {
-  const maxStepCount = Math.max(MAX_STEPS_FLOOR, maxSteps(budget));
+  const maxStepCount = routeStepCeiling(budget);
   const maxPerStep = Math.max(MAX_SPECIES_PER_STEP_FLOOR, maxSpeciesPerStep(budget));
   const maxTotal = Math.max(MAX_SPECIES_TOTAL_FLOOR, maxSpeciesTotal(budget));
   const steps = Array.isArray(input?.steps) ? input.steps : [];

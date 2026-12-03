@@ -74,6 +74,30 @@ test('a successful apply becomes an OpOutcome with the reagents in the order giv
   assert.deepEqual(python.requests[0].args.slice(0, 1), ['-I']);
 });
 
+test('an operation the toolkit dispatched is recorded as the member that ran', async () => {
+  // `n-deprotect` is an intent -- the toolkit picks `fmoc-removal` and says which in `applied`.
+  // The report records this id as the step's transform and the hazard bridge maps it to the step's
+  // conditions, so recording the verb the author wrote is what left every gate on the step silent.
+  const python = fakePython({ ok: true, product: 'CC=O', coProducts: [], applied: 'fmoc-removal' });
+  const op = { kind: 'named', id: 'n-deprotect' };
+  const out = await applyOn(ops(python), M, op, []);
+  assert.deepEqual(out.provenance, { kind: 'named', id: 'fmoc-removal' });
+  // The adapter resolved nothing itself: the family verb is what went to the toolkit.
+  assert.deepEqual(python.requests[0].body.operation, op);
+});
+
+test('a reply that does not name an applied id keeps the operation as written', async () => {
+  // Two ways that happens, and neither may fail: a package older than 2.11.2 never sends the key,
+  // and nothing dispatched so there is nothing to prefer.
+  const op = { kind: 'named', id: 'n-deprotect' };
+  for (const body of [{ ok: true, product: 'CC=O', coProducts: [] },
+                      { ok: true, product: 'CC=O', coProducts: [], applied: '' },
+                      { ok: true, product: 'CC=O', coProducts: [], applied: 7 }]) {
+    const out = await applyOn(ops(fakePython(body)), M, op, []);
+    assert.deepEqual(out.provenance, op);
+  }
+});
+
 test('smarts and template operations are marshalled; a template carries the index directory', async () => {
   const python = fakePython({ ok: true, product: 'C', coProducts: [] });
   await applyOn(ops(python, { indexDir: '/idx' }), M, { kind: 'template', id: 't1' }, []);

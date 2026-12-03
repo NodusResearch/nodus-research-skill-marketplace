@@ -246,7 +246,18 @@ export function createMoleculeOps(options: MoleculeOpsOptions = {}): MoleculeOps
       const marks = Array.isArray(reply.body.marks) ? reply.body.marks.filter((entry): entry is number => typeof entry === 'number') : [];
       survivors.set(product.handle, new Set(marks));
     }
-    return { product, coProducts, reagents: resolved, ...extra, provenance: op };
+    // A family verb (`n-deprotect`) names an intent and the toolkit picks the member that ran
+    // (`fmoc-removal`, say). The report can only look up the id it is given: the hazard bridge maps
+    // that id to the step's conditions, and a family verb has no such entry — its members need
+    // different reagents. So the id recorded here is the APPLIED one when the reply names it, which
+    // is what `applied` means. Both ids are curated `named` operations, so no provenance tier moves;
+    // this decides which curated id the report speaks. A package older than 2.11.2 does not send the
+    // key, and then the requested op is all there is — today's behaviour, no failure.
+    const applied = reply.body.applied;
+    const provenance: Operation = op.kind === 'named' && typeof applied === 'string' && applied
+      ? { kind: 'named', id: applied }
+      : op;
+    return { product, coProducts, reagents: resolved, ...extra, provenance };
   }
 
   async function offer(molecule: Molecule, _reagent: SpeciesRef): Promise<TemplateOffer[]> {

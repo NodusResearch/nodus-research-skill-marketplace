@@ -1,3 +1,48 @@
+# Chemistry Studio 2.11.10
+
+An Alloc/OAll side-chain lactam route writes its single Pd(0) treatment as two statements —
+`allyl-ester-removal`, then `alloc-removal`, both under `Pd(PPh3)4, morpholine, DMF` — because a
+route-program `apply` names one operation and no curated transform frees both groups. The first
+statement's product still carries the carbamate, so the compatibility gate reported it as a group
+that "survives into the product", at high, with the remedy "remove it deliberately with Pd(0)" —
+which is the very next statement. It is now read at treatment level: consecutive program-mode steps
+whose reagents differ only in the operation id the application appends are one treatment, and a
+group the treatment's last product no longer carries did not survive it. A group the treatment does
+leave in place is still reported, once, and the names-first path is not grouped at all, because it
+has no operation id to key on and the application attaches no treatment to it either. No permission
+or data-migration changes.
+
+# Chemistry Studio 2.11.9
+
+The D-amino-acid gate now reads a residue only on the step that introduces it. A head-to-tail route
+releases its linear precursor into solution to close the ring, and a later side-chain deprotection can
+free an Asp/Glu acid; both carry a free carboxyl, so the old gate re-read the whole peptide and
+printed the same D finding at the closure and at the deprotection, each worded as if that step had
+coupled the block. A D centre is now read only when the free-acid reactant has exactly one alpha
+centre — the building block — because a free peptide has more than one. The coupling itself still
+fires, the shipped L blocks stay silent, and a declared D residue still fires at its coupling: the
+application cannot see the local registry declaration, so the preflight's declared-D note now says
+the step gate will flag it instead of promising a suppression. No permission or data-migration
+changes.
+
+# Chemistry Studio 2.11.8
+
+Comment-only correction: the note explaining why Ser/Thr carry no mass signature said the
+mineral-acid arm's delta was unknown. It is not. That arm shifts an acyl group from a peptide bond
+onto the hydroxyl — an N-to-O shift of the same group, so the product is isobaric (delta 0), not a
+different adduct. The derivable set (trifluoroacetyl +96, formyl +28, acetyl +42, mineral 0) is
+recorded in the comment only; no source in the corpus quotes a delta, so the table still carries
+none and the hazard text stays source-agnostic. No behaviour, payload or test-assertion change.
+
+# Chemistry Studio 2.11.7
+
+The step that frees a tyrosine phenol now says so. Ring t-butylation is cation-dependent, and at
+that step the cation is the molecule's own tert-butyl group coming off, so the hazard is raised on
+the deprotection that lays the phenol bare — the head-to-tail cyclic shape that previously reported
+Ser and Thr but stayed silent for Tyr. It is a source test, not a linker predicate: a named
+2-CTC/2-chlorotrityl/Barlos support still fires, because a trityl cation is in tert-butyl's
+reactivity band. The survivor reading is unchanged. No permission or data-migration changes.
+
 # Chemistry Studio 2.11.0
 
 Adds explicit regioisomer control for unsymmetrical ring closures. A route-program `apply` line may now name its two closure sites as an ordered `sites=[...]` list, and a curated closure may declare a `select` map that keeps only the product where a named site is bonded to a specific reagent atom. The first consumer is the unsymmetrical mDBX-oCOOH staple: `mdbx-staple-ortho` and `mdbx-staple-para` each select one product instead of refusing the two possible regioisomers. The toolkit still refuses when the sites are not both named. No permission or data-migration changes.

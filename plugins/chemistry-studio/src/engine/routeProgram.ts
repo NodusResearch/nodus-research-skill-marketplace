@@ -25,8 +25,28 @@ import {
 } from './routeProgramTypes';
 
 /** A cap on statements, not on characters: the cost the interpreter pays is per line, and a program
- *  this long is a runaway generation rather than a route. */
-const MAX_STATEMENTS = 256;
+ *  this long is a runaway generation rather than a route.
+ *
+ *  **This is the only cap on how many statements a program may carry.** The worker used to carry a
+ *  second one, `MAX_PROGRAM_APPLIES`, on the count of applies. It started at 24 -- a conservative
+ *  opening bound from the commit that first connected programs to the worker, not a measurement,
+ *  and far below this bound. Measured 2026-10-14: a 20-residue chain needs 41 applies, one coupling
+ *  and one deprotection per residue, so the model wrote 41 and had the whole program refused four
+ *  turns running, because no correction can compress a route below the length of the thing being
+ *  made. The lower number was the binding one, so the stricter unmeasured cap won and anything past
+ *  about twelve residues was unreachable, which is most of what this is for. Raising that cap to
+ *  256 is what made it agree with this one -- and left it unreachable, since a program that parses
+ *  here has at most MAX_STATEMENTS - 2 applies (one start and one target) and the check would need
+ *  MAX_STATEMENTS + 1. Two copies of one ceiling that can only disagree upward is the defect, not
+ *  the guard, so it is gone rather than kept as a backstop.
+ *
+ *  256 statements covers a 60-residue chain (about 120 applies) with headroom. The derived ceiling
+ *  on transformations is MAX_STATEMENTS - 2; anything that states a length to the model derives it
+ *  from here. The other limits are independent and are the real guards: 64,000 characters of
+ *  program (worker.ts), a per-apply budget, and the audit's own step cap (`maxSteps(budget)`, a
+ *  floor of 96 in chemistryRouteAudit.ts) -- that last one is tighter than this for a long chain,
+ *  and it counts steps rather than statements. */
+export const MAX_STATEMENTS = 256;
 
 class Refusal {
   constructor(readonly code: DiagnosticCode, readonly message: string) {}
