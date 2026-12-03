@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "updatedAt": "2026-12-03T02:32:32.931Z",
+  "updatedAt": "2026-12-03T22:36:09.928Z",
   "plugins": [
     {
       "id": "alphagenome",
@@ -83,7 +83,7 @@
           {
             "target": "any",
             "asset": "chemistry-studio-2.11.19-any.nodus-plugin",
-            "bytes": 134217728
+            "bytes": 20061883
           }
         ]
       }
