@@ -13,7 +13,7 @@ Answers the `routeProgram` payload of a reactions_worker request, in one of thre
                 | {"kind": "smarts", "smarts": "<forward reaction SMARTS>"}
                 | {"kind": "template", "id": "<retro template or its digest>", "indexDir": "<path>"}}
         -> {"ok": true, "product", "coProducts", "formula", "productHandle", "marks",
-            "site"?, "sites"?, "ring"?}
+            "site"?, "sites"?, "ring"?, "applied"?}
     {"op": "describe", "molecule"|"moleculeHandle": "..."} -> {"ok": true, "formula", "sites", "summary"}
     {"op": "transforms"}  -> {"ok": true, "transforms": [{"id", "summary", "site"}]}
 
@@ -24,6 +24,16 @@ and budget.
 
 The point of the shape: the model names the operation and the toolkit holds the structure, so a
 route costs one line per step instead of a restatement of every carried molecule at every step.
+
+FAMILY VERBS AND `applied`. A curated verb can name an INTENT and dispatch to one of several members
+(`n-deprotect` -> `fmoc-removal` / `boc-removal` / `cbz-removal`), because which carbamate sits on
+the molecule is a fact about the carried structure and not bookkeeping the author should carry. When
+that dispatch happens the reply also carries `applied`: the member id that actually ran. It is
+ABSENT for every other reply — no dispatch, and every refusal — so a caller reads it as "the id I
+asked for, unless this key says otherwise". Additive by design: a reader written before the key
+existed sees exactly the reply it saw before, and a reader running against a package that predates
+it must fall back to the requested id (the app's adapter does, so the two versions cannot disagree
+about which id to record once this one is installed).
 
 Nothing here screens the retro template index. Screening it against a large product did not finish
 above ~100 heavy atoms, cost ~45 s a step, and reproduced the real step for 38% of steps overall
@@ -198,14 +208,37 @@ def _read(smiles, marked):
     if mol is None:
         return None, None
     marks = {}
+    rebuilt = False
     for atom in mol.GetAtoms():
         number = atom.GetAtomMapNum()
         if not number:
             continue
         if marked and _is_mark(number):
             marks[atom.GetIdx()] = number
+            # Marks can turn implicit hydrogens into bracketed explicit hydrogens.
+            # Restore implicit valence for ordinary atoms so adding provenance does
+            # not change reaction matching. Preserve radicals and aromatic atoms.
+            if not atom.GetNumRadicalElectrons() and not atom.GetIsAromatic() and atom.GetNoImplicit():
+                atom.SetNoImplicit(False)
+                atom.SetNumExplicitHs(0)
+                rebuilt = True
         else:
             atom.SetAtomMapNum(0)
+    if rebuilt:
+        try:
+            mol.UpdatePropertyCache(strict=False)
+            Chem.SanitizeMol(mol)
+        except Exception:
+            # The handle parsed before this adjustment, so a failure here means the adjustment is
+            # wrong for this molecule, not that the handle is bad. Re-read it and keep the marks
+            # exactly as the first pass decided them — same SMILES, so the same atom indices.
+            plain = Chem.MolFromSmiles(smiles)
+            if plain is None:
+                return None, None
+            for atom in plain.GetAtoms():
+                if atom.GetIdx() not in marks:
+                    atom.SetAtomMapNum(0)
+            return plain, marks
     return mol, marks
 
 
@@ -609,6 +642,44 @@ def _operation(payload, deadline):
     return _fail("unparsable", f"Operation kind {kind!r} is not one of named, smarts or template.")
 
 
+def _pattern_hint(rxn, payload):
+    """One clause about the PATTERN when a self-authored SMARTS matches nothing, or ''.
+
+    MEASURED 2026-11-06 on the malonic ester synthesis, which spent all six of its turns here. Its
+    decarboxylation pattern ended `[CX3:10](=[OX1:11])[OX2:12][H:13]` — an explicit hydrogen ATOM
+    in a reactant template. A carboxylic acid's hydrogen is implicit in the graph, so the template
+    matched nothing, and the refusal said "does not apply to the carried molecule" and offered
+    `acid-to-acyl-chloride` as an alternative. Both true, and both sent the author to the molecule,
+    which was never wrong: `[OX2H1:12]` in place of those two atoms makes the same pattern run and
+    gives CCOC(=O)C(C)CC. Five correction rounds went on re-deriving a pattern that needed one
+    character class changed.
+
+    Only for a caller's own SMARTS. A curated transformation's pattern is the package's to fix, and
+    a hint telling the author about it would be advice they cannot act on.
+
+    Hydrogen is read off the PARSED templates rather than the text, so `[CX4;H2:1]` — an H COUNT,
+    which is the correct idiom and carries no explicit atom — is never mistaken for one."""
+    from rdkit import Chem
+    operation = payload.get("operation")
+    if not isinstance(operation, dict) or operation.get("kind") != "smarts":
+        return ""
+    explicit = []
+    for at in range(rxn.GetNumReactantTemplates()):
+        template = rxn.GetReactantTemplate(at)
+        for atom in template.GetAtoms():
+            if atom.GetAtomicNum() == 1:
+                explicit.append(at)
+                break
+    if not explicit:
+        return ""
+    where = ("its reactant pattern" if rxn.GetNumReactantTemplates() == 1
+             else "reactant pattern " + ", ".join(str(at + 1) for at in explicit))
+    return (f" NOTE: {where} contains an explicit hydrogen atom. Hydrogen is implicit in the"
+            " molecule graph, so a template that spells one out as its own atom matches nothing —"
+            " write the count inside the atom it belongs to (`[OX2H1:12]`, `[NX3;H2:1]`) instead of"
+            " a separate `[H:n]`. This is about the pattern, not the molecule.")
+
+
 def _slots(payload, slots, canon):
     """The reagent molecules for each slot, from the request and then the slot's default, or a
     failure.
@@ -620,7 +691,24 @@ def _slots(payload, slots, canon):
     for at, slot in enumerate(slots):
         value = given[at] if at < len(given) else (slot or {}).get("default")
         if not value:
-            return _fail("no-match", f"This transformation needs a {(slot or {}).get('role') or 'reagent'} and none was given.")
+            role = (slot or {}).get("role") or "reagent"
+            # ARITY, not just the first gap. A self-authored SMARTS with three reactant templates
+            # needs TWO reagents after the carried molecule, and this said "needs a reagent and
+            # none was given" — singular, and silent about how many — so a line that was one
+            # reagent short read exactly like a line with none, and the author could not tell from
+            # the refusal what the pattern wanted. Measured on the malonic ester synthesis, whose
+            # alkylation pattern is a three-component SMARTS: the pattern was right and the fix
+            # rounds were spent re-guessing it. A single-slot transformation keeps the old sentence,
+            # because for it "a reagent" IS the arity and the wording is well understood.
+            if len(slots) > 1:
+                return _fail("no-match", f"This transformation acts on the carried molecule plus "
+                                         f"{len(slots)} reagents, and {len(given)} "
+                                         f"{'was' if len(given) == 1 else 'were'} given: the one "
+                                         f"for position {at + 1} ({role}) is missing. List every "
+                                         f"reagent the pattern needs, in the order its reactant "
+                                         f"templates are written.")
+            article = "an" if role[:1].lower() in "aeiou" else "a"
+            return _fail("no-match", f"This transformation needs {article} {role} and none was given.")
         # A reagent carries no provenance, so a map number in one is cleared rather than inherited.
         mol, _ = _read(value, marked=False)
         if mol is None or canon(value) is None:
@@ -1036,7 +1124,7 @@ def _apply(payload, deadline):
             return _fail("no-match", "The closure formed, but not in the selected orientation: "
                                    f"no product bonds the selected site to linker atom "
                                    f"{select_map}.")
-        helps = _which_apply(mol, filled, deadline)
+        helps = _which_apply(mol, filled, deadline) + _pattern_hint(rxn, payload)
         # WHICH HALF failed. The carried molecule reached this point having matched its own
         # reactant template, so when a reagent matches none of its slot's pattern the reagent is
         # the fault — and naming the carried molecule's site instead sends the author to the half
@@ -1071,6 +1159,16 @@ def _apply(payload, deadline):
     answer = {"ok": True, "product": chosen["product"], "coProducts": chosen["coProducts"],
               "formula": rdMolDescriptors.CalcMolFormula(Chem.MolFromSmiles(chosen["product"])),
               "productHandle": chosen["productHandle"], "marks": chosen["marks"]}
+    if member:
+        # What ran, not what was asked for. A family verb has no reaction of its own, so the report
+        # cannot name it and be right: the hazard bridge maps a transform id to the conditions the
+        # step runs under (`compat_tables.conditions_for_transform`), the family id has no entry
+        # there by design -- its members need different reagents, and one string cannot serve
+        # piperidine and TFA -- and an unknown id leaves every gate on the step silent. Measured
+        # 2026-10-22: an Fmoc peptide written `n-deprotect` produced no `aspartimide-gly` finding
+        # while the same step written `fmoc-removal` did. Both ids are curated, so nothing moves
+        # between provenance tiers here; only the id the caller can look up.
+        answer["applied"] = member
     if select is not None:
         answer["selected"] = {"site": select_site, "reagentMap": select_map}
     # Reaction slots consume molecules, including defaults such as water. They must enter the
@@ -1132,7 +1230,11 @@ def _transforms():
 
 
 EVERY_PREFIXES = ("every ", "all ", "each ")
-EVERY_LIMIT = 8
+EVERY_LIMIT = 48
+# Was 8, which is fewer tert-butyl ethers than a 39-residue GLP-1 peptide carries: tirzepatide has
+# nine, so `site="every tert-butyl ether"` cleared eight and silently left one protected, and the
+# route then missed the target by exactly one C4H8. The limit only bounds a loop that ends when the
+# phrase stops matching, so a larger number costs nothing on the routes that already fit.
 
 
 def _every_phrase(payload):

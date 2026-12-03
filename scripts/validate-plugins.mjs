@@ -2,6 +2,7 @@
 // The contract is generated from Nodus, so a package cannot pass here and fail there.
 import fs from 'node:fs';
 import path from 'node:path';
+import { validateManifest, validateSkillPackage } from './contract.mjs';
 import { validateCapabilityManifestV2, validatePluginManifestV2, assertMayProvide, contractFences } from './contract-v2.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -79,9 +80,12 @@ for (const id of fs.readdirSync(pluginsDir).sort()) {
     }
 
     for (const relative of manifest.skills) {
-      const skill = read(path.join(dir, relative));
+      const manifestPath = path.join(dir, relative);
+      const skill = validateManifest(read(manifestPath));
       if (skill.version !== manifest.version) throw new Error(`${skill.id} version must match the package version`);
-      if (!fs.existsSync(path.join(dir, path.dirname(relative), 'SKILL.md'))) throw new Error(`${skill.id} has no SKILL.md`);
+      const files = Object.fromEntries([skill.instructions, ...skill.tools.map(tool => tool.entry)]
+        .map(file => [file, fs.readFileSync(path.join(path.dirname(manifestPath), file), 'utf8')]));
+      validateSkillPackage({ manifest: skill, files });
     }
 
     for (const relative of manifest.migrations) {

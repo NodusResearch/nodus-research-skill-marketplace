@@ -46,6 +46,8 @@ await build({
       export { buildingBlockSmiles, isResinBoundName, PEPTIDE_BUILDING_BLOCKS } from './src/engine/peptideBuildingBlocks';
       export { diatomicElementForName } from './src/engine/chemistryIdentity';
       export { SCHEMA_CEILINGS, maxQuestionChars, maxNames, maxLabelsTotal, maxLabelsPerStep, maxSteps, maxSpeciesPerStep, maxSpeciesTotal, maxReactionChars } from './src/engine/chemistryLimits';
+      export { MAX_STATEMENTS } from './src/engine/routeProgram';
+      export { parseRouteProgram } from './src/engine/routeProgram';
     `,
     resolveDir: root, loader: 'ts',
   },
@@ -94,8 +96,10 @@ function stubHost(options = {}) {
       async run(request) {
         calls.push(`subworker:${request.entry}`);
         assert.equal(request.entry, 'validator.js', 'validation runs in the killable subworker');
-        // The route checker sends the whole route in the same call and gets one audit back.
-        if (request.input?.route) return lib.auditRoute(request.input.route);
+        // The route checker sends the whole route in the same call and gets one audit back. The
+        // budget rides with it exactly as `src/deps.ts` sends it; dropping it here pinned every
+        // worker test to the 96-step floor and hid the 160-step ceiling a real turn has.
+        if (request.input?.route) return lib.auditRoute(request.input.route, request.input.budget);
         // The read-only inspector sends a batch in the same call, exactly as src/validator.ts
         // dispatches it: one parse per species, a failure staying local to its entry.
         if (Array.isArray(request.input?.batch)) {
@@ -2223,6 +2227,34 @@ test('a step that inverts a stereocentre is refused, though its equation balance
   assert.ok(!kept.steps[0].differences.join(' ').includes('inverts a stereocentre'));
 });
 
+const stereoRetentionCases = [
+  {
+    label: 'N-terminal cysteine acylation',
+    reactants: 'N[C@@H](CS)C(=O)O.CC(=O)SCC',
+    retained: 'CC(=O)N[C@@H](CS)C(=O)O.CCS',
+    inverted: 'CC(=O)N[C@H](CS)C(=O)O.CCS',
+  },
+  {
+    label: 'cysteine-to-alanine desulfurization',
+    reactants: 'N[C@@H](CS)C(=O)O.CCS',
+    retained: 'C[C@H](N)C(=O)O.S.CC=S',
+    inverted: 'C[C@@H](N)C(=O)O.S.CC=S',
+  },
+];
+
+for (const { label, reactants, retained, inverted } of stereoRetentionCases) {
+  test(`route audit distinguishes stereochemical retention and inversion in ${label}`, async () => {
+    const kept = await lib.auditRoute({ steps: [`${reactants}>>${retained}`] });
+    assert.equal(kept.steps[0].balanced, true);
+    assert.equal(kept.steps[0].stereoProblem ?? null, null);
+
+    const flipped = await lib.auditRoute({ steps: [`${reactants}>>${inverted}`] });
+    assert.equal(flipped.steps[0].balanced, true);
+    assert.match(flipped.steps[0].stereoProblem ?? '', /inverts a stereocentre/);
+    assert.equal(flipped.continuous, false);
+  });
+}
+
 test('desymmetrising a molecule is not reported as an inversion', async () => {
   // Measured 2026-10-12, and it cost two runs. cis-decalin-2,7-dione is C2-symmetric, so CIP can
   // only rank the branches at its two ring-fusion carbons by using that symmetry and labels them
@@ -2297,25 +2329,120 @@ test('an unbalanced chemistry refusal cannot be cleared by refiling the invalid 
   assert.doesNotMatch(step.differences.join(' '), /to Agents/);
 });
 
+// A chain of `count` applies, each consuming the molecule the line before it made -- the shape a
+// solid-phase assembly has. Sized from the parser's cap so a boundary case cannot drift from it.
+const routeProgram = (count) => [
+  'M1 = start(smiles="CCO")',
+  ...Array.from({ length: count }, (_, i) => `M${i + 2} = apply(M${i + 1}, named="primary-alcohol-oxidation")`),
+  `target = M${count + 1}`,
+].join('\n');
+
 test('the application route-program tool rejects syntax and oversized programs before host access', async () => {
   const host = stubHost();
   host.python = { ensureRuntime: async () => { throw new Error('must not access Python'); } };
   const worker = lib.createWorker(host);
-  // One past the worker's own cap, read from the bundle rather than repeated here. It is the
-  // parser's MAX_STATEMENTS and not a number of its own, which is the parser's MAX_STATEMENTS rather than a number of its
-  // own: a shorter program is legitimate work, and a solid-phase chain of any length spends one
-  // apply per residue per operation.
-  const oversized = lib.MAX_PROGRAM_APPLIES + 1;
-  for (const program of ['nonsense', 'M1 = start(smiles="CCO")\ntarget = M1', [
-    'M1 = start(smiles="CCO")',
-    ...Array.from({ length: oversized }, (_, i) => `M${i + 2} = apply(M${i + 1}, named="primary-alcohol-oxidation")`),
-    `target = M${oversized + 1}`,
-  ].join('\n')]) {
-    const result = await worker.invoke({ toolId: 'execute-route-program', input: { program }, locale: 'en' });
+  // Each program is refused by the parser before any host or runtime access, and each for its own
+  // reason. This assertion used to be `blocked.length > 0` over the same three programs, which is
+  // true of three unrelated refusals — the third was refused for a syntax error, not for its length
+  // — and stays true if the size ceiling is removed altogether. The reason is the claim, so the
+  // reason is what is asserted.
+  const cases = [
+    ['nonsense', /This line is not a start, apply, note or target statement/],
+    ['M1 = start(smiles="CCO")\ntarget = M1', /^A route program needs at least one apply line\.$/],
+    // MAX_STATEMENTS - 1 applies is one statement more than the parser counts, so the program is
+    // cut at the first excess line and the target never arrives.
+    [routeProgram(lib.MAX_STATEMENTS - 1),
+      new RegExp(`^Line ${lib.MAX_STATEMENTS + 1}: The program has more than ${lib.MAX_STATEMENTS} statements; everything from this line on was ignored\\.$`)],
+  ];
+  for (const [text, reason] of cases) {
+    const result = await worker.invoke({ toolId: 'execute-route-program', input: { program: text }, locale: 'en' });
     assert.equal(result.artifacts[0].data.continuous, false);
-    assert.ok(result.artifacts[0].data.blocked.length);
+    assert.match(result.artifacts[0].data.blocked[0], reason);
     assert.equal(host.calls.length, 0);
   }
+});
+
+test('the statement cap admits 254 transformations and refuses the 255th', async () => {
+  const host = stubHost();
+  host.python = { ensureRuntime: async () => ({ ready: false, detail: 'Python unavailable' }) };
+  const worker = lib.createWorker(host);
+
+  // 1 start + 254 applies + 1 target = 256 statements: the largest program that parses cleanly, and
+  // the figure the skill quotes. Asserted on the parser, because through the worker this program
+  // executes and then meets the audit's own 96-step ceiling — a separate limit with a separate
+  // subject, and not something to pin here.
+  const clean = lib.parseRouteProgram(routeProgram(lib.MAX_STATEMENTS - 2));
+  assert.deepEqual(clean.diagnostics, []);
+  assert.equal(clean.program.lines.filter(line => line.kind === 'apply').length, lib.MAX_STATEMENTS - 2);
+  assert.equal(clean.program.target, `M${lib.MAX_STATEMENTS - 1}`);
+
+  // 255 applies is 257 statements: the parser keeps the first 256 and refuses everything from line
+  // 257, so at most 255 applies ever reach the worker and a cap on applies set at 256 cannot fire.
+  // That is why there is no second ceiling in the worker, and this pins the arithmetic on the
+  // message the model actually receives.
+  const refused = (await worker.invoke({ toolId: 'execute-route-program', input: { program: routeProgram(lib.MAX_STATEMENTS - 1) }, locale: 'en' })).artifacts[0].data;
+  assert.equal(refused.programTrace, undefined);
+  assert.match(refused.blocked[0], new RegExp(`^Line ${lib.MAX_STATEMENTS + 1}: The program has more than ${lib.MAX_STATEMENTS} statements`));
+});
+
+// The length the model is told about is the parser's, not a copy. The skill states it in statements
+// because that is the unit the parser counts: applies are 254 at most, and a skill that said 256
+// transformations would be false in the direction that costs a refused turn. Asserted here, beside
+// the boundary above, because this unit's declared file set is this test file; the skill-prose
+// suites hold the other rules about the same paragraph.
+test('the skill quotes the parser statement cap, not a number of its own', () => {
+  const section = instructions.slice(instructions.indexOf('ROUTE PROGRAMS — APPLICATION TOOL'), instructions.indexOf('TARGET DECOMPOSITION'));
+  assert.ok(section.length > 0, 'the route-program section exists');
+  const quoted = section.match(/It accepts at most (\d+) statements/);
+  assert.ok(quoted, 'the section states the cap in statements');
+  assert.equal(Number(quoted[1]), lib.MAX_STATEMENTS);
+  const applies = section.match(/up to (\d+) transformations/);
+  assert.ok(applies, 'the section derives the applies ceiling');
+  assert.equal(Number(applies[1]), lib.MAX_STATEMENTS - 2);
+  assert.doesNotMatch(section, /\b24\b/, 'no stale transformation count survives');
+});
+
+test('a route program past the audit ceiling is refused at intake with the line and the limit, not thrown', async () => {
+  const host = stubHost();
+  host.python = { ensureRuntime: async () => ({ ready: false, detail: 'Python unavailable' }) };
+  const worker = lib.createWorker(host);
+  // The budget the application really sends on every call (`electron/capabilities/runner.ts`):
+  // 1,000,000 tokens at 3.2 characters each is `maxSteps` = 160, not the 96 floor.
+  const oneMillion = { contextWindowTokens: 1_000_000, charsPerToken: 3.2 };
+  const invoke = (applies, budget) => worker.invoke({
+    toolId: 'execute-route-program', locale: 'en', input: { program: routeProgram(applies) },
+    ...(budget ? { chat: { budget } } : {}),
+  });
+
+  // The control: AT the ceiling the audit runs over all 160 transformations. Nothing is thrown and
+  // no prefix is dropped, so the refusal below is the length check and not a broken audit.
+  const atCap = (await invoke(160, oneMillion)).artifacts[0];
+  assert.equal(atCap.data.steps.length, 160);
+  assert.equal(atCap.data.blocked.length > 0, true, 'the audit ran and reported on every step');
+
+  // One past it: a diagnostic the caller can act on, naming the FIRST apply line past the cap.
+  // The start is line 1, so transformation 161 is line 162 — asserted, not computed in the test.
+  const over = (await invoke(161, oneMillion)).artifacts[0];
+  assert.equal(over.data.continuous, false);
+  assert.deepEqual(over.data.steps, []);
+  assert.match(over.data.blocked[0], /^Line 162: /);
+  assert.match(over.data.blocked[0], /161 transformations/);
+  assert.match(over.data.blocked[0], /at most 160 steps/);
+  assert.match(over.data.blocked[0], /[Ss]plit/);
+  assert.doesNotMatch(over.data.blocked[0], /needs between one and/, 'not the audit\'s thrown sentence');
+  assert.equal(over.summary, "Route program is too long for this turn's route audit");
+  // The marker the application reads to choose the chip: a length refusal is the one the model
+  // cannot fix by editing a line, so the chip must not ask it to re-send the same program.
+  assert.equal(over.data.refusal, 'too-long');
+
+  // The same boundary one step down. With no budget the ceiling is the 96-step floor, and the
+  // first apply past it is transformation 97 at line 98.
+  const floor = (await invoke(97)).artifacts[0];
+  assert.match(floor.data.blocked[0], /^Line 98: /);
+  assert.match(floor.data.blocked[0], /at most 96 steps/);
+  assert.deepEqual(floor.data.steps, []);
+  // And at the floor the audit still runs, which is what makes line 98 the boundary and not 97.
+  assert.equal((await invoke(96)).artifacts[0].data.steps.length, 96);
 });
 
 test('a route-program runtime failure blocks the audit and leaves later lines unexecuted', async () => {
@@ -3033,6 +3160,36 @@ test('check-compatibility sends the steps and textbook directory to the worker a
   await assert.rejects(worker.invoke({ invocationId: 'compat2', toolId: 'check-compatibility', locale: 'en', input: { steps: [{ reactants: [], products: ['C'] }] } }), /at least one step/);
 });
 
+test('check-compatibility carries a whole long route, and cuts at the audit ceiling rather than at 24', async () => {
+  // A 20-residue peptide program is 39 statements — a coupling and a deprotection per residue — so
+  // the old cut at 24 left steps 25-39 checked by nothing while the audit on the same route ran to
+  // 96. The number here is the audit's ceiling, not verify-route's 512: the compatibility check is
+  // run on the steps the audit just checked.
+  const host = stubHost();
+  const sent = [];
+  host.python = {
+    ensureRuntime: async () => ({ ready: true }),
+    run: async (request) => {
+      const payload = JSON.parse(request.stdin);
+      sent.push(payload);
+      // What the Python handler returns: one record per step it was given, numbered from 1.
+      const compatibility = payload.compatibility.map((_, index) => ({ step: index + 1, reagentClasses: [], hazards: [] }));
+      return { code: 0, stdout: JSON.stringify({ compatibility }), stderr: '' };
+    },
+  };
+  const worker = lib.createWorker(host);
+  const step = { reactants: ['CCO'], products: ['CC=O'], reagents: 'PCC, DCM' };
+
+  const long = await worker.invoke({ invocationId: 'compat39', toolId: 'check-compatibility', locale: 'en', input: { steps: Array.from({ length: 39 }, () => step) } });
+  assert.equal(sent[0].compatibility.length, 39, `the Python worker was sent ${sent[0].compatibility.length} of 39 steps`);
+  assert.equal(long.artifacts[0].data.compatibility.length, 39, 'and answered for all 39');
+  assert.equal(long.artifacts[0].summary, 'Compatibility: 0 hazard(s) in 39 step(s).');
+
+  await worker.invoke({ invocationId: 'compat120', toolId: 'check-compatibility', locale: 'en', input: { steps: Array.from({ length: 120 }, () => step) } });
+  assert.equal(sent[1].compatibility.length, lib.SCHEMA_CEILINGS.compatibilitySteps, 'past the ceiling the package still cuts, and the app says so');
+  assert.equal(lib.SCHEMA_CEILINGS.compatibilitySteps, 96);
+});
+
 test('the Python compatibility check flags clashes and leaves clean steps alone (needs CHEMISTRY_TEST_PYTHON)', { skip: !process.env.CHEMISTRY_TEST_PYTHON }, async () => {
   const { execFileSync } = await import('node:child_process');
   const script = `
@@ -3478,6 +3635,11 @@ test('every derived cap stays inside what the schema advertises, and the two agr
   for (const key of ['carriers', 'rearrangement', 'radical', 'labels']) {
     assert.equal(route[key].maxItems, C.steps, `verify-route.${key} must match steps`);
   }
+  // check-compatibility runs on the steps the audit just checked, so it inherits the AUDIT's
+  // ceiling. It used to declare 24, a first-draft number that was never the engine's limit: a
+  // 39-statement peptide program had its last 15 steps checked by nothing, silently.
+  assert.equal(C.compatibilitySteps, 96, 'the hazard check inherits the audit ceiling');
+  assert.equal(props('check-compatibility').steps.maxItems, C.compatibilitySteps, 'check-compatibility.steps');
 
   // No derived cap may exceed its ceiling, at any window, including an absurd one.
   for (const tokens of [undefined, 32_000, 200_000, 1_000_000, 100_000_000]) {

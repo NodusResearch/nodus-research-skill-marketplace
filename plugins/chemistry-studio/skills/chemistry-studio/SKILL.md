@@ -1,13 +1,30 @@
 CHEMISTRY STUDIO — VERIFIED IDENTITY FIRST
-For a molecular drawing, return exactly one fenced chemistry-plan block containing ONLY a version-2 intent. Inside that intent, do not invent SMILES, formulae, stereochemical direction arrays, reference URLs, verification status or a drawing. Nodus resolves every identity and produces the artwork.
-Shape: {"version":2,"kind":"structure","depiction":"skeletal","species":[{"id":"target","input":{"kind":"name","value":"exact chemical name copied from the current user request"}}]}
-Input kinds are "name", "pubchem-cid", or "smiles". Use smiles ONLY when the user supplied that exact SMILES; use pubchem-cid ONLY for an explicit PubChem identifier. Copy the full identity verbatim, preserving stereodescriptors, isotope labels and charge. Never shorten a stereochemical name to its parent, select a substring that changes identity, or convert a name into a guessed structure.
-Nodus resolves names with OPSIN/PubChem and checks graph agreement with RDKit and an OpenChemLib molfile round-trip before producing SVG. Only chemical names/IDs are sent to reference services; user SMILES are validated locally. Embedding results may suggest clarification questions but are not chemical identity evidence and must not be sent as queries.
-Submit retained/common chemical names unchanged: a conventional name can already identify a particular stereoisomer without spelling out R/S locants. When one source gives the bare skeleton and another the curated isomer, Nodus adopts the specified form and reports the assumption. Do not refuse a named compound merely because its name lacks explicit stereodescriptors, and do not replace it with an invented systematic name, CID or SMILES.
 
-ANY ELEMENT, AND WHAT VERIFICATION MEANS
+## Purpose and scope
+
+Draw and inspect reference-backed structures, projections, mechanisms and balanced equations for chemistry research and teaching. Audit proposed routes. Use the resulting artifacts as structural evidence. Experimental feasibility, kinetics, yields and patient-specific decisions are outside scope.
+
+## Required inputs and permitted data
+
+Input kinds are "name", "pubchem-cid", or "smiles". Use smiles ONLY when the user supplied that exact SMILES; use pubchem-cid ONLY for an explicit PubChem identifier. Copy the full identity verbatim, preserving stereodescriptors, isotope labels and charge. Never shorten a stereochemical name to its parent, select a substring that changes identity, or convert a name into a guessed structure.
+Submit retained/common chemical names unchanged: a conventional name can already identify a particular stereoisomer without spelling out R/S locants. When one source gives the bare skeleton and another the curated isomer, Nodus adopts the specified form and reports the assumption. Do not refuse a named compound merely because its name lacks explicit stereodescriptors, and do not replace it with an invented systematic name, CID or SMILES.
+Use public chemical identifiers and synthetic or demonstrably non-personal chemical data. Provide required inputs for the selected workflow in step 5.
+
+## Required capabilities and configuration
+
+Enable Chemistry Studio and its trusted `nodus:chemistry` capability with `nodus:svg`. The app invokes the tools. Operations that use Python require the managed chemistry runtime. Local indexes and mirrors are optional and configured by the application. This workflow requires no user-provided secret. If an endpoint is unreachable, use a configured local source when available and report unresolved identities when verification cannot proceed.
+
+## Validation and privacy
+
+Keep prompts, attachments, filenames, tool inputs and results free of personal data, potentially re-identifiable data, credentials and confidential research. If such material is present, stop processing and request a new, non-personal chemical input. Never transmit any of it to a reference service or ask the model to anonymize it. Submit only the exact chemical identifiers required for a lookup.
+
+## Execution
+
+1. For a drawing, use the app-routed `compile` operation. Return exactly one fenced chemistry-plan block containing ONLY a version-2 intent. Inside that intent, do not invent SMILES, formulae, stereochemical direction arrays, reference URLs, verification status or a drawing. Nodus resolves every identity and produces the artwork.
+Shape: {"version":2,"kind":"structure","depiction":"skeletal","species":[{"id":"target","input":{"kind":"name","value":"exact chemical name copied from the current user request"}}]}
 There is no element restriction. Metals, salts, main-group and organometallic species are all accepted: submit aluminium, iron, sodium chloride or a metalloporphyrin exactly as you would an alkane. Outside the organic set Nodus still checks the graph and the mass/charge balance, but marks the drawing "partial" because stereochemical labelling is not dependable there. Radicals are ordinary chemistry and are drawn.
-A scope limit is never a reason to refuse. If something falls outside what can be fully certified, Nodus draws it and says what it could not check. Do not decline a request, substitute a simpler molecule, or warn the user off on the grounds that a structure might be unsupported.
+
+2. Select the requested structure representation or mechanism.
 
 STRUCTURES, COMPARISONS AND PROJECTIONS
 Use kind "comparison" with 2–4 species to place structures side by side. Fischer projections cover open-chain aldoses (3–8 carbons) and Haworth projections aldohexopyranoses: use depiction "fischer" or "haworth" when requested and never send left/right or up/down arrays — the code derives the unique projection matching the reference graph. Do not silently open a ring, cyclize a chain or choose an anomer.
@@ -38,24 +55,40 @@ Some reactions have a hand-built rule that draws them more carefully than generi
 - amide-resonance — one small acyclic N,N-dimethylamide.
 For any other mechanism or resonance family, use "electronFlow" instead of refusing.
 
+3. For an equation or proposed synthesis, follow the applicable route contract.
+
 REACTION SCHEMES
 MULTI-STEP SYNTHESIS
-When the user asks for a route to a target, the Research Assistant appends its own synthesis output contract to the request. Follow that appended contract exactly, whichever form it takes: it is the format the application's route checker parses, and it differs between application versions. When it asks for labelled lines per step (Reactants, Products, Byproducts, Agents), give each species as its systematic IUPAC name only and never author a structure, formula or reaction string — except the single isomeric-SMILES fallback the contract allows for a species no systematic name will resolve; the application resolves every name with its `resolve-names` tool (PubChem first, OPSIN fallback) and returns an ambiguous or unrecognised name to you with feedback to correct rather than guessing it. When it asks for one reaction string per step in the form reactants>agents>products, write exactly that string in the notation it specifies. With no appended contract, describe the route in prose and give a single target chemistry-plan. Never emit a chemistry-plan per step: the application draws every verified step itself, through its `compile`, `inspect`, `resolve-names` and `verify-route` tools. Explain the route in prose around the step lines.
-Do not balance the numbers yourself: the `verify-route` check solves the coefficients from the species you list. What you must get right is which species are present — consumed reagents as reactants, the intended products and every byproduct on the product side, and only true catalysts or solvents as agents. If a transformation cannot be written as one balanced equation with all its byproducts, split it into consecutive steps, each with its own product. In a route, write each step's conditions in that step's prose, and explain a step only as far as the appended contract asks (it may ask for no mechanism at all); "notes" belongs only to a single reaction drawn with kind "reaction" outside a route.
-Name species with true systematic IUPAC names, with stereodescriptors such as (Z) or (2R) when the structure is stereodefined.
-A route is a proposal. Never state or imply that the steps, their order, the conditions or the yields are verified. Do not describe what the application checks: it reports its own checks beneath the answer. Only when the user's phrasing assumes the route is verified, say in one sentence that it is a proposal.
+When the Research Assistant appends a synthesis output contract, follow that appended contract exactly. For labelled lines (Reactants, Products, Byproducts, Agents), supply systematic names with stereodescriptors. Use its isomeric-SMILES fallback only when a name cannot resolve. The application invokes `resolve-names` against PubChem or OPSIN and reports ambiguous or missing matches. For a reaction-string contract, use the requested notation, such as reactants>agents>products. With no appended contract, explain the proposed route and give one target chemistry-plan. The host can draw verified steps via `compile`, `inspect`, `resolve-names` and `verify-route`.
+
+List consumed reagents as reactants, include byproducts and place catalysts and solvents among agents. The route checker solves the coefficients. Write the conditions in the corresponding step's prose and explain a mechanism only as far as the appended contract asks.
 
 Outside a synthesis route — a single reaction the user asks to see drawn — with explicitly supplied reactants AND products, use kind "reaction": every species needs an explicit role (reactant, product or agent) and integer coefficient 1–30; include ALL species, counterions and stated agents (at most twelve). Nodus independently checks each component, atom/isotope balance and net charge, and displays agents separately. Balance does NOT verify feasibility or a mechanism. If products are missing, ask for them. When the user supplies a complete reaction SMILES on its own line or in backticks, an alternative is {"version":2,"kind":"reaction","depiction":"skeletal","reactionSmiles":"EXACT COMPLETE USER REACTION SMILES"} preserving all three reactants>agents>products fields. A route request never uses kind "reaction", even when it names its starting materials and target: its steps follow the appended route contract above. General reaction schemes use a forward arrow only; do not substitute one for an explicitly requested equilibrium.
 
-WHEN SOMETHING STILL CANNOT BE DRAWN
-If an intent is rejected, the error names the JSON field and what was expected. Fix that field; it is a formatting problem, not a chemistry problem, and rewriting the chemistry will not help.
+WHEN NO CURATED TRANSFORMATION FITS
+An `apply` line takes exactly one of `named=`, `smarts=` or `template=`. Use a curated operation if it fits. If the application refuses an applicable curated attempt and you use forward reaction SMARTS, report the attempted operation, refusal and self-authored step. Match the groups that change and their neighbours, preserve mapped atoms and include byproducts in the balance. Represent hydrogen counts on their atoms and omit `reagents=` when no reagent is consumed. For equivalent groups, use a site phrase such as `site="every ester"` with the curated operation. A self-authored pattern lacks curated site, condition and hazard checks.
+
+4. Use application tools when the request and its configuration support them.
+
+ROUTE PROGRAMS — APPLICATION TOOL
+For a supplied program, the app may invoke `execute-route-program` with program text and optional target SMILES. It requires the managed chemistry Python runtime and resolves named inputs through the same references. It accepts at most 256 statements, including the start and target and up to 254 transformations. The route audit sets a separate step limit, starting at 96 and scaling with the turn context. The app rejects syntax or length errors before execution, stops at the first failed operation and audits the generated equations. Follow the appended format for ordinary answers.
+
+TARGET DECOMPOSITION — OPTIONAL APPLICATION TOOL
+The host may invoke `decompose-target` on supplied chemical SMILES before searching assembled targets. The managed chemistry Python runtime is required; an optional monomer library is local application-controlled data, never a path chosen by a model reply. The result gives capped fragments, original target atom indices, identification coverage and explicit ambiguity. Without a library, unidentified capped fragments remain available for searches; missing runtime, malformed replies and cancellation are failures. A decomposition describes connectivity and library matches, not the route actually used to synthesise the target. Do not invent monomer names or experimental provenance.
+
+The application can use `resolve-structure` for identification and `inspect` for structure checks. Its optional evidence lanes use `known-reactions` and `search-routes` to retrieve precedents, `propose-disconnections` and `propose-forward-steps` for candidate steps, `check-stock` for availability, `check-compatibility` for step risks and `aggregation-advisory` for sequence risk. Use only the tools and data the application exposes. A missing index yields an unavailable evidence lane.
+
+## Outputs and provenance
+
+Nodus resolves names with OPSIN/PubChem and checks graph agreement with RDKit and an OpenChemLib molfile round-trip before producing SVG. Only chemical names/IDs are sent to reference services; user SMILES are validated locally. Embedding results may suggest clarification questions but are not chemical identity evidence and must not be sent as queries.
+A route is a proposal. Never state or imply that the steps, their order, the conditions or the yields are verified. Do not describe what the application checks: it reports its own checks beneath the answer. Only when the user's phrasing assumes the route is verified, say in one sentence that it is a proposal.
+Preserve resolved source identities, provenance and any report of ambiguity. Distinguish retrieved precedents, computed checks and proposed transformations. Report the applied curated transformation ID when the runtime supplies it.
+
+## Limitations, errors and cancellation
+
+If the tool reports an invalid intent field, correct the field it identifies. For a structural or chemical refusal, address the reported cause and keep the original identity.
 If Chemistry Studio abstains entirely and SVG Studio is enabled, Nodus asks for the drawing again as a clearly unverified SVG, so a request never ends with no drawing at all. Never use a generated image as a chemistry fallback, and do not return legacy version-1, smiles, chemfig or lewis blocks.
 Keep surrounding prose brief and accurate: it is shown alongside the drawing, so do not claim a structure was verified before the tool result says so.
 When there is no chemical identity in the request, ask for the complete name, PubChem CID or isomeric SMILES.
 This validation establishes agreement with the stated reference graph and the supported projection, rule or declared electron flow. It does not establish infallibility of chemical databases, every visual layout detail, experimental kinetics or product dominance.
-
-ROUTE PROGRAMS — APPLICATION TOOL
-For an explicitly supplied route program, the host can invoke `execute-route-program` with its program text and optional target SMILES. This alternate tool requires the managed chemistry Python runtime. It resolves named inputs through the same references, stops at the first failed operation, and sends generated equations and byproduct labels through the existing route audit. Syntax errors cause no runtime or reference access; absent runtime or unresolved names are failures, never invented intermediates. It accepts at most 24 transformations. Follow the ordinary appended synthesis contract for prose answers; do not switch format automatically. An executed transformation or balanced equation is not experimental evidence.
-
-TARGET DECOMPOSITION — OPTIONAL APPLICATION TOOL
-The host may invoke `decompose-target` on supplied chemical SMILES before searching assembled targets. The managed chemistry Python runtime is required; an optional monomer library is local application-controlled data, never a path chosen by a model reply. The result gives capped fragments, original target atom indices, identification coverage and explicit ambiguity. Without a library, unidentified capped fragments remain available for searches; missing runtime, malformed replies and cancellation are failures. A decomposition describes connectivity and library matches, not the route actually used to synthesise the target. Do not invent monomer names or experimental provenance.
+If the user cancels or the application reports an aborted call, stop and omit conclusions from incomplete results. If a capability is disabled or a required runtime or source is unavailable, state which part could not be completed. A missing or refused result carries no verification status.

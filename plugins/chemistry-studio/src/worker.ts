@@ -1,10 +1,11 @@
-import { MAX_LABEL_NAME_CHARS, MAX_SPECIES_CHARS, maxLabelsPerStep, maxLabelsTotal, maxNames, maxQuestionChars, type ChemistryCapBudget } from './engine/chemistryLimits';
+import { MAX_LABEL_NAME_CHARS, MAX_SPECIES_CHARS, maxLabelsPerStep, maxLabelsTotal, maxNames, maxQuestionChars, SCHEMA_CEILINGS, type ChemistryCapBudget } from './engine/chemistryLimits';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bindHost, completeText, host, type CapabilityHost } from './engine/host';
 import { nameStructureBySmiles, resolveChemistryIntent, resolveNameReferences, resolveSpeciesName, type SpeciesNameResolution, type SpeciesStructureName, type ChemistryIdentityDependencies, MAX_CHEMICAL_NAME} from './engine/chemistryIdentity';
 import { chemistryDependencies } from './deps';
 import type { RouteLabelInput } from './engine/chemistryRouteAudit';
+import { routeStepCeiling } from './engine/chemistryRouteAudit';
 import { parseRouteProgram } from './engine/routeProgram';
 import { executeRouteProgram } from './engine/routeProgramExec';
 import { createMoleculeOps } from './engine/routeProgramOps';
@@ -976,25 +977,6 @@ interface RouteProgramInput {
   localOnly?: boolean;
 }
 
-/** How many transformations one program may execute.
- *
- *  Was 24, from the commit that first connected programs to the worker -- a conservative opening
- *  bound rather than a measurement, and far below the parser's own limit of 256 statements
- *  (MAX_STATEMENTS in engine/routeProgram.ts). The lower number was the binding one, so the two
- *  disagreed and the stricter, unmeasured one won.
- *
- *  Measured 2026-10-14: a 20-residue chain needs 41 applies -- one coupling and one deprotection
- *  per residue -- so the model wrote 41 and had the whole program refused, four turns running,
- *  because no correction can compress a route below the length of the thing being made. Anything
- *  past about twelve residues was unreachable, which is most of what this is for.
- *
- *  256 matches the parser, and since every apply is a statement the parser's limit is now the one
- *  that binds: a program past 256 statements gets a too-many-lines diagnostic, and any diagnostic
- *  refuses the whole program below. This check stays as a backstop should the two ever diverge. It
- *  covers a 60-residue chain (about 120 applies) with headroom. The other limits still apply and
- *  are the real guards: 64,000 characters of program, and a per-apply budget. */
-export const MAX_PROGRAM_APPLIES = 256;
-
 /** Application-invoked alternate input to the existing audit. The ordinary synthesis reply
  *  contract stays in force; no model-generated file paths or automatic route format change. */
 async function verifyRouteProgram(input: RouteProgramInput, cache: ReferenceCache, resolvedNames: ResolvedNames, budget?: ChemistryCapBudget) {
@@ -1005,9 +987,27 @@ async function verifyRouteProgram(input: RouteProgramInput, cache: ReferenceCach
   const applies = parsed.program.lines.filter(line => line.kind === 'apply').length;
   const diagnostics = parsed.diagnostics.map(d => `Line ${d.line}: ${d.message}`);
   if (!applies) diagnostics.push('A route program needs at least one apply line.');
-  if (applies > MAX_PROGRAM_APPLIES) diagnostics.push(`A route program may execute at most ${MAX_PROGRAM_APPLIES} transformations.`);
   const artifact = (data: unknown, summary: string) => ({ artifacts: [{ artifactType: 'route-audit', artifactVersion: 1, summary, data }], notices: [] });
   if (diagnostics.length) return artifact({ steps: [], links: [], isolated: [], continuous: false, blocked: diagnostics }, 'Route program has syntax problems');
+
+  // Length is refused HERE, before an operation is built or a runtime is asked for. The audit is
+  // the only other place that knows this number, and its refusal is a thrown Error: that crosses
+  // the subworker as a bare string and reaches the application as a check that could not run — no
+  // step, no line, no chip, and a program the model is invited to re-send unchanged. The ceiling is
+  // read from the audit rather than restated, so the two cannot disagree about the same turn.
+  const ceiling = routeStepCeiling(budget);
+  if (applies > ceiling) {
+    // The first apply past the cap, taken from the parser's own line numbers rather than counted:
+    // a comment or a blank line above moves it, and a guessed number would point at the wrong line.
+    // The index exists because `applies > ceiling`; it is the (ceiling + 1)th apply, 0-based.
+    const overLine = parsed.program.lines.filter((line) => line.kind === 'apply')[ceiling]!;
+    return artifact({
+      steps: [], links: [], isolated: [], continuous: false,
+      // A machine-readable reason for callers that distinguish length refusals.
+      refusal: 'too-long',
+      blocked: [`Line ${overLine.line}: the program has ${applies} transformations and this turn's route audit accepts at most ${ceiling} steps — one audit step per transformation, with the limit raised above 96 only by a larger model context window. Nothing was executed, so no equation was checked. Split the route into fragments and send one program per fragment, each at or under ${ceiling} transformations; a linear chain cannot be shortened by editing a line. If this target cannot be split, say so in your answer instead of re-sending the same program.`],
+    }, "Route program is too long for this turn's route audit");
+  }
 
   const ops = createMoleculeOps({ indexDir: input.indexDir, signal: host().signal, resolveName: async name => {
     const response = await resolveNames({ ...input, names: [name] }, cache, resolvedNames, budget);
@@ -1239,7 +1239,10 @@ async function searchRoutes(input: { indexDirs?: string[]; target?: string; star
   return { artifacts: [{ artifactType: 'candidate-routes', artifactVersion: 1, summary, data: route }], notices: [] };
 }
 
-interface CompatibilityStepInput { reactants?: string[]; products?: string[]; reagents?: string }
+/** `transform` is the curated transform id of a program-mode step (`fmoc-removal`, and so on).
+ *  Such a step has no conditions prose, so the Python side turns the id into the conditions the
+ *  operation runs under before classifying; a free-text step sends none and is unaffected. */
+interface CompatibilityStepInput { reactants?: string[]; products?: string[]; reagents?: string; transform?: string }
 
 /** Functional-group compatibility per route step: groups that survive into the product although a
  *  reagent named in the step's conditions attacks them, and protecting groups that vanish with no
@@ -1282,10 +1285,13 @@ async function aggregationAdvisory(input: { target?: string }) {
 
 async function checkCompatibility(input: { steps?: CompatibilityStepInput[]; textbookDir?: string }) {
   const strings = (value: unknown) => (Array.isArray(value) ? value.filter((s): s is string => typeof s === 'string' && s.trim() !== '').slice(0, 12) : []);
-  const steps = (Array.isArray(input?.steps) ? input.steps : []).slice(0, 24).map(step => ({
+  const steps = (Array.isArray(input?.steps) ? input.steps : []).slice(0, SCHEMA_CEILINGS.compatibilitySteps).map(step => ({
     reactants: strings(step?.reactants),
     products: strings(step?.products),
     reagents: typeof step?.reagents === 'string' ? step.reagents.slice(0, 2000) : '',
+    ...(typeof step?.transform === 'string' && step.transform.trim()
+      ? { transform: step.transform.trim().slice(0, 120) }
+      : {}),
   }));
   if (!steps.some(step => step.reactants.length && step.products.length)) throw new Error('A compatibility check needs at least one step with reactants and products.');
   const ready = await host().python.ensureRuntime(REACTIONS_RUNTIME_ID);

@@ -19,6 +19,14 @@ import { maxSpeciesPerStep, maxSpeciesTotal, maxSteps, type ChemistryCapBudget }
 // cap itself: the figure above was sized for one target, and a longer one needs room without
 // anybody picking a new constant for it.
 const MAX_STEPS_FLOOR = 96;
+
+/** How many steps one audit accepts this turn: the floor above, raised by the turn's context
+ *  window and capped by the schema. Exported so the worker can refuse an over-long program BEFORE
+ *  executing it, against the same number this function would otherwise throw at. Read from here
+ *  rather than restated, so the intake refusal and the audit's own throw can never name different
+ *  limits for the same turn. */
+export const routeStepCeiling = (budget?: ChemistryCapBudget): number => Math.max(MAX_STEPS_FLOOR, maxSteps(budget));
+
 // A backstop against pathological input, not a chemistry constraint. A named salt expands to
 // its ions in the equation (`sodium dichromate` is three components), so a legitimate redox
 // step can exceed a tight per-step limit; the application caps the author's labels per step
@@ -706,7 +714,7 @@ function stereoChoiceOf(value: StereoChoice | number | null | undefined): Stereo
 }
 
 export async function auditRoute(input: RouteAuditInput, budget?: ChemistryCapBudget): Promise<RouteAudit> {
-  const maxStepCount = Math.max(MAX_STEPS_FLOOR, maxSteps(budget));
+  const maxStepCount = routeStepCeiling(budget);
   const maxPerStep = Math.max(MAX_SPECIES_PER_STEP_FLOOR, maxSpeciesPerStep(budget));
   const maxTotal = Math.max(MAX_SPECIES_TOTAL_FLOOR, maxSpeciesTotal(budget));
   const steps = Array.isArray(input?.steps) ? input.steps : [];

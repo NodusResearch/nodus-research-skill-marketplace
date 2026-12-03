@@ -25,6 +25,7 @@
     "phenol": "c[OX2H1]",
     "free amine": "[NX3;H1,H2;!$(N[C,S]=O);!$(N=*);!$(N#*);!$([N+])]",
     "primary amine": "[NX3;H2;!$(N[C,S]=O);!$(N=*);!$([N+])]",
+    "aliphatic amine": "[NX3;H1,H2;!$(N[C,S]=O);!$(N=*);!$(N#*);!$([N+]);!$(N[C]=[N,O,S])]",
     "nitro group": "[N+](=O)[O-]",
     "nitrile": "[#6][CX2]#[NX1]",
     "alkene": "[CX3]=[CX3]",
@@ -63,7 +64,10 @@
     "aldehyde linker alkene": "[#0][NX3][CX3](=O)[CX3H1]=[CX3H1][CX4H1,H2][NX3][CX3](=O)",
     "S-acetamidomethyl": "[SX2][CH2][NX3][CX3](=O)[CH3]",
     "tert-butyl disulfide": "[#6][SX2][SX2][CX4]([CH3])([CH3])[CH3]",
-    "imidazole nh": "[nH]"
+    "imidazole nh": "[nH]",
+    "azide": "[N]=[N+]=[N-]",
+    "hydrazide": "[CX3](=[OX1])[NX3][NX3]",
+    "thioester": "[CX3](=[OX1])[SX2]"
   },
   "transforms": [
     {
@@ -309,7 +313,8 @@
         "site": 0,
         "reagentMap": 5
       },
-      "id": "mdbx-staple-ortho"
+      "id": "mdbx-staple-ortho",
+      "scope": "peptide"
     },
     {
       "summary": "Bridge two thiols with the unsymmetrical mDBX-oCOOH linker, choosing one regioisomer by the order of the two named sites. The first named site bonds to the bromomethyl para to the carboxylic acid; the second takes the other bromomethyl.",
@@ -329,7 +334,8 @@
         "site": 0,
         "reagentMap": 4
       },
-      "id": "mdbx-staple-para"
+      "id": "mdbx-staple-para",
+      "scope": "peptide"
     },
     {
       "id": "n-deprotect",
@@ -405,7 +411,8 @@
       "site": "3-methylpent-3-yl ester",
       "smarts": "[#6:8][CX3:1](=[OX1:2])[OX2:3][CX4:4]([CH3:5])([CH2:6][CH3:9])[CH2:7][CH3:10]>>[#6:8][CX3:1](=[OX1:2])[OX2H1:3].[CH2:5]=[CX3:4]([CH2:6][CH3:9])[CH2:7][CH3:10]",
       "reagents": [],
-      "carries": 1
+      "carries": 1,
+      "scope": "peptide"
     },
     {
       "id": "n-carbamoylation",
@@ -433,6 +440,55 @@
       ],
       "agents": [
         "CCN(C(C)C)C(C)C"
+      ],
+      "scope": "peptide"
+    },
+    {
+      "id": "nhs-amide-coupling",
+      "summary": "Acylate an aliphatic amine with an N-hydroxysuccinimide ester, forming the amide and releasing N-hydroxysuccinimide. This is the solution-phase amine conjugation used for PEG and other NHS esters; a guanidine is not an aliphatic amine.",
+      "site": "aliphatic amine",
+      "smarts": "[NX3;H1,H2;!$(N[C,S]=O);!$(N=*):1].[CX3:2](=[OX1:3])[OX2:4][NX3;H0]5[CX3:6](=[OX1:7])[CH2:8][CH2:9][CX3:10]5=[OX1:11]>>[N:1][CX3:2]=[OX1:3].[OX2H1:4][NX3;H0]5[CX3:6](=[OX1:7])[CH2:8][CH2:9][CX3:10]5=[OX1:11]",
+      "reagents": [
+        {
+          "role": "NHS ester",
+          "default": null
+        }
+      ]
+    },
+    {
+      "id": "azide-alkyne-click",
+      "summary": "Copper-catalysed azide-alkyne cycloaddition, forming a 1,4-disubstituted 1,2,3-triazole.",
+      "site": "terminal alkyne",
+      "smarts": "[CX2H1:1]#[CX2:2].[N:3]=[N+:4]=[N-:5]>>[N:3]1[C:1]=[C:2][N+0:4]=[N+0:5]1",
+      "reagents": [
+        {
+          "role": "azide",
+          "default": null
+        }
+      ]
+    },
+    {
+      "id": "azide-alkyne-click-reverse",
+      "summary": "Copper-catalysed azide-alkyne cycloaddition with the azide on the carried molecule and the terminal alkyne as the reagent, forming a 1,4-disubstituted 1,2,3-triazole.",
+      "site": "azide",
+      "smarts": "[N:3]=[N+:4]=[N-:5].[CX2H1:1]#[CX2:2]>>[N:3]1[C:1]=[C:2][N+0:4]=[N+0:5]1",
+      "reagents": [
+        {
+          "role": "alkyne",
+          "default": null
+        }
+      ]
+    },
+    {
+      "id": "maleimide-thiol-conjugation",
+      "summary": "Conjugate a free thiol to a maleimide by thiol-Michael addition, forming a succinimide thioether.",
+      "site": "thiol",
+      "smarts": "[SX2H1:1].[CX3:2]1(=[OX1:3])[NX3;H0:4][CX3:5](=[OX1:6])[CH:7]=[CH:8]1>>[S:1][CH:7]1[CH2:8][C:5](=[OX1:6])[N:4][C:2](=[OX1:3])1",
+      "reagents": [
+        {
+          "role": "maleimide",
+          "default": null
+        }
       ]
     },
     {
@@ -498,7 +554,8 @@
           "default": "ClC(c1ccccc1)(c1ccccc1)c1ccccc1"
         }
       ],
-      "carries": 1
+      "carries": 1,
+      "scope": "peptide"
     },
     {
       "id": "imidazole-trityl-removal",
@@ -511,7 +568,8 @@
           "default": "O"
         }
       ],
-      "carries": 1
+      "carries": 1,
+      "scope": "peptide"
     },
     {
       "id": "trityl-removal",
@@ -555,7 +613,8 @@
           "default": "O"
         }
       ],
-      "carries": 1
+      "carries": 1,
+      "scope": "peptide"
     },
     {
       "id": "dmb-removal",
@@ -568,7 +627,8 @@
           "default": "O"
         }
       ],
-      "carries": 1
+      "carries": 1,
+      "scope": "peptide"
     },
     {
       "id": "pseudoproline-opening",
@@ -581,7 +641,8 @@
           "default": "O"
         }
       ],
-      "carries": 1
+      "carries": 1,
+      "scope": "peptide"
     },
     {
       "id": "resin-cleavage",
@@ -594,7 +655,8 @@
           "default": "O"
         }
       ],
-      "carries": 2
+      "carries": 2,
+      "scope": "peptide"
     },
     {
       "id": "resin-cleavage-amide",
@@ -607,7 +669,8 @@
           "default": "O"
         }
       ],
-      "carries": 3
+      "carries": 3,
+      "scope": "peptide"
     },
     {
       "id": "resin-ester-cleavage",
@@ -620,7 +683,8 @@
           "default": "CO"
         }
       ],
-      "carries": 3
+      "carries": 3,
+      "scope": "peptide"
     },
     {
       "id": "resin-hydrazide-cleavage",
@@ -633,7 +697,8 @@
           "default": "NN"
         }
       ],
-      "carries": 3
+      "carries": 3,
+      "scope": "peptide"
     },
     {
       "id": "resin-hydroxamate-cleavage",
@@ -646,7 +711,8 @@
           "default": "NO"
         }
       ],
-      "carries": 3
+      "carries": 3,
+      "scope": "peptide"
     },
     {
       "id": "acm-removal-hg",
@@ -659,7 +725,8 @@
           "default": "O"
         }
       ],
-      "carries": 1
+      "carries": 1,
+      "scope": "peptide"
     },
     {
       "id": "stbu-removal",
@@ -672,7 +739,8 @@
           "default": "CS"
         }
       ],
-      "carries": 1
+      "carries": 1,
+      "scope": "peptide"
     },
     {
       "id": "dde-removal",
@@ -685,7 +753,63 @@
           "default": "NN"
         }
       ],
+      "carries": 1,
+      "scope": "peptide"
+    },
+    {
+      "id": "alloc-protection",
+      "summary": "Install an allyloxycarbonyl (Alloc) carbamate on a free aliphatic amine with Alloc-OSu, releasing N-hydroxysuccinimide. The counterpart of alloc-removal; used to keep the main N-terminus masked while a branch is assembled with Fmoc chemistry.",
+      "site": "primary amine",
+      "smarts": "[NX3;H2,H1;!$(N[C,S]=O):1].[C:2](=[OX1:3])([OX2:4][CH2:5][CH:6]=[CH2:7])[OX2:8][N:9]1[C:10](=[O:11])[C:12][C:13][C:14]1=[O:15]>>[N:1][C:2](=[OX1:3])[OX2:4][CH2:5][CH:6]=[CH2:7].[OX2H1:8][N:9]1[C:10](=[O:11])[C:12][C:13][C:14]1=[O:15]",
+      "reagents": [
+        {
+          "role": "Alloc-OSu",
+          "default": "C=CCOC(=O)ON1C(=O)CCC1=O"
+        }
+      ],
       "carries": 1
+    },
+    {
+      "id": "hydrazide-thioesterification",
+      "summary": "Convert a peptide C-terminal hydrazide to a thioester with a thiol, releasing hydrazine. The formal equation collapses the NaNO2/HCl activation and thiol interception; the thioester is the native-chemical-ligation donor.",
+      "site": "hydrazide",
+      "smarts": "[CX3:1](=[OX1:2])[NX3:3][NX3:4].[SX2:5][#6:6]>>[CX3:1](=[OX1:2])[SX2:5][#6:6].[NX3:3][NX3:4]",
+      "reagents": [
+        {
+          "role": "thiol",
+          "default": "CCS"
+        }
+      ],
+      "carries": 1,
+      "scope": "peptide"
+    },
+    {
+      "id": "native-chemical-ligation",
+      "summary": "Native chemical ligation: a peptide thioester reacts with the N-terminal Cys of an acceptor peptide through transthioesterification and an S-to-N acyl shift, giving the native amide and releasing the thiol. The carried thioester is the donor; the acceptor peptide is the reagent.",
+      "site": "thioester",
+      "smarts": "[CX3:1](=[OX1:2])[SX2:3][#6:4].[NX3;H2:5][CX4:6]([CH2:7][SX2H1:8])>>[CX3:1](=[OX1:2])[NX3:5][CX4:6]([CH2:7][SX2H1:8]).[SX2:3][#6:4]",
+      "reagents": [
+        {
+          "role": "acceptor peptide",
+          "default": null
+        }
+      ],
+      "carries": 1,
+      "scope": "peptide"
+    },
+    {
+      "id": "cys-desulfurization",
+      "summary": "Reduce a Cys side-chain thiol to Ala with a hydrogen donor, releasing hydrogen sulfide and the donor's thioaldehyde. The formal equation is the radical-desulfurization bookkeeping; the practical conditions are TCEP/radical initiator or a metal-free desulfurization protocol.",
+      "site": "thiol",
+      "smarts": "[CH2:1][SX2H1:2].[CH3:3][CH2:4][SX2H1:5]>>[CH3:1].[SX2H2:2].[CH3:3][CH:4]=[S:5]",
+      "reagents": [
+        {
+          "role": "hydrogen donor",
+          "default": "CCS"
+        }
+      ],
+      "carries": 1,
+      "scope": "peptide"
     },
     {
       "id": "alloc-removal",
@@ -724,7 +848,8 @@
           "default": "O"
         }
       ],
-      "carries": 1
+      "carries": 1,
+      "scope": "peptide"
     },
     {
       "id": "odmab-removal",
@@ -741,28 +866,26 @@
           "default": "O"
         }
       ],
-      "carries": 1
+      "carries": 1,
+      "scope": "peptide"
     },
     {
       "id": "c-terminal-aldehyde-ozonolysis",
-      "summary": "Ozonolyse the alpha,beta-unsaturated gamma-amino acid linker and release the peptide as its C-terminal aldehyde with a reductive workup. The formal equation writes the three ozone oxygens as atomic oxygen plus dioxygen so it stays neutral; the practical procedure is O3 in DCM at -80 C, then dimethyl sulfide or thiourea.",
+      "summary": "Ozonolyse the alpha,beta-unsaturated gamma-amino acid linker and release the peptide as its C-terminal aldehyde with a reductive workup. The formal equation writes ozone as triatomic oxygen ([O]O[O]), which keeps the three oxygen atoms and the neutral products; the practical procedure is O3 in DCM at -80 C, then dimethyl sulfide or thiourea.",
       "site": "aldehyde linker alkene",
-      "smarts": "[#0:1][NX3:2][CX3:3](=[OX1:4])[CX3H1:5]=[CX3H1:6][CX4H1,H2:7][NX3:8][CX3:9](=[OX1:10])[#6:11].[O:12].[O:13]=[O:14].[S:15]([CH3:16])[CH3:17]>>[#0:1][NX3:2][CX3:3](=[OX1:4])[CX3H1:5]=[OX1:12].[CX3H1:6](=[OX1:13])[CX4:7][NX3:8][CX3:9](=[OX1:10])[#6:11].[S:15](=[OX1:14])([CH3:16])[CH3:17]",
+      "smarts": "[#0:1][NX3:2][CX3:3](=[OX1:4])[CX3H1:5]=[CX3H1:6][CX4H1,H2:7][NX3:8][CX3:9](=[OX1:10])[#6:11].[O:12][O:13][O:14].[S:15]([CH3:16])[CH3:17]>>[#0:1][NX3:2][CX3:3](=[OX1:4])[CX3H1:5]=[OX1:12].[CX3H1:6](=[OX1:13])[CX4:7][NX3:8][CX3:9](=[OX1:10])[#6:11].[S:15](=[OX1:14])([CH3:16])[CH3:17]",
       "reagents": [
         {
-          "role": "ozone oxygen",
-          "default": "[O]"
-        },
-        {
-          "role": "dioxygen",
-          "default": "O=O"
+          "role": "ozone",
+          "default": "[O]O[O]"
         },
         {
           "role": "dimethyl sulfide",
           "default": "CSC"
         }
       ],
-      "carries": 6
+      "carries": 6,
+      "scope": "peptide"
     },
     {
       "id": "head-to-tail-macrolactamisation",
@@ -772,9 +895,10 @@
         "free amine",
         "carboxylic acid"
       ],
-      "smarts": "([NX3;H2,H1;!$(N[C,S]=O);!$(N=*):1].[CX3:2](=[OX1:3])[OX2H1:4])>>([NX3;H1,H0:1][CX3:2]=[OX1:3]).[OH2:4]",
+      "smarts": "([NX3;H2,H1;!$(N[C,S]=O);!$(N=*):1].[CX3:2](=[OX1:3])[OX2H1:4])>>([NX3:1][CX3:2]=[OX1:3]).[OH2:4]",
       "reagents": [],
-      "carries": 1
+      "carries": 1,
+      "scope": "peptide"
     },
     {
       "id": "sidechain-macrolactamisation",
@@ -784,9 +908,10 @@
         "free amine",
         "carboxylic acid"
       ],
-      "smarts": "([NX3;H2,H1;!$(N[C,S]=O);!$(N=*):1].[CX3:2](=[OX1:3])[OX2H1:4])>>([NX3;H1,H0:1][CX3:2]=[OX1:3]).[OH2:4]",
+      "smarts": "([NX3;H2,H1;!$(N[C,S]=O);!$(N=*):1].[CX3:2](=[OX1:3])[OX2H1:4])>>([NX3:1][CX3:2]=[OX1:3]).[OH2:4]",
       "reagents": [],
-      "carries": 1
+      "carries": 1,
+      "scope": "peptide"
     },
     {
       "id": "boc-protection",
@@ -812,7 +937,8 @@
           "default": "Cc1c(C)c2c(c(C)c1S(=O)(=O)Cl)CC(C)(C)O2"
         }
       ],
-      "carries": 1
+      "carries": 1,
+      "scope": "peptide"
     },
     {
       "id": "imidazole-tritylation",
@@ -825,7 +951,8 @@
           "default": "ClC(c1ccccc1)(c1ccccc1)c1ccccc1"
         }
       ],
-      "carries": 1
+      "carries": 1,
+      "scope": "peptide"
     },
     {
       "id": "dmb-installation",
@@ -842,7 +969,8 @@
           "default": "[H][H]"
         }
       ],
-      "carries": 1
+      "carries": 1,
+      "scope": "peptide"
     }
   ]
 }

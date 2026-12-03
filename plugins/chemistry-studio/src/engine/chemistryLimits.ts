@@ -80,6 +80,8 @@ export const SCHEMA_CEILINGS = {
   steps: 512,
   stepChars: 64_000,
   labelsPerStep: 128,
+  /** Maximum accepted by check-compatibility. Callers may submit a shorter prefix. */
+  compatibilitySteps: 96,
 } as const;
 
 export const REACTION_CHARS_CEILING = SCHEMA_CEILINGS.stepChars;

@@ -1,3 +1,12 @@
+# Chemistry Studio 2.11.19
+
+- Extends the compatibility tables for peptide coupling and deprotection, including acid side reactions, Alloc/OAll treatments, and D-amino-acid findings. The checks describe plausible risks, with source references where available.
+- Adds two curated staple-closure transformations and corrects matching in two amide-coupling patterns.
+- Reports missing reagent slots and explicit hydrogen atoms in self-authored reaction patterns. Keeps route provenance marks from changing pattern matching and rejects overlong programs before execution.
+- The package's `check-compatibility` tool accepts up to 96 steps. Nodus 5.20.0 sends at most 24 steps from its chat compatibility check. Automatic compatibility checking for route programs requires support from the application.
+
+There are no permission or data-migration changes.
+
 # Chemistry Studio 2.11.0
 
 Adds explicit regioisomer control for unsymmetrical ring closures. A route-program `apply` line may now name its two closure sites as an ordered `sites=[...]` list, and a curated closure may declare a `select` map that keeps only the product where a named site is bonded to a specific reagent atom. The first consumer is the unsymmetrical mDBX-oCOOH staple: `mdbx-staple-ortho` and `mdbx-staple-para` each select one product instead of refusing the two possible regioisomers. The toolkit still refuses when the sites are not both named. No permission or data-migration changes.

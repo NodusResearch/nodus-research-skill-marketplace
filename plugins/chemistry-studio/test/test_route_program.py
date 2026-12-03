@@ -15,6 +15,7 @@ directory holding one, because an index is local data that never ships with the 
 """
 
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -43,6 +44,13 @@ CURATED = {
     "ester-formation": ("OC(=O)c1ccccc1", ["CCO"], "CCOC(=O)c1ccccc1", ["O"]),
     "amide-formation": ("OC(=O)c1ccccc1", ["CNC"], "CN(C)C(=O)c1ccccc1", ["O"]),
     "amide-hydrolysis": ("CNC(=O)c1ccccc1", [], "O=C(O)c1ccccc1", ["CN"]),
+    "nhs-amide-coupling": ("CCN", ["CC(=O)ON1C(=O)CCC1=O"], "CCNC(C)=O",
+                           ["O=C1CCC(=O)N1O"]),
+    "maleimide-thiol-conjugation": ("CCS", ["CN1C(=O)C=CC1=O"], "CCSC1CC(=O)N(C)C1=O", []),
+    "azide-alkyne-click": ("c1ccccc1C#C", ["c1ccccc1CN=[N+]=[N-]"],
+                            "c1ccc(Cn2cc(-c3ccccc3)nn2)cc1", []),
+    "azide-alkyne-click-reverse": ("c1ccccc1CN=[N+]=[N-]", ["c1ccccc1C#C"],
+                                    "c1ccc(Cn2cc(-c3ccccc3)nn2)cc1", []),
     "n-acylation": ("Nc1ccccc1", ["CC(=O)Cl"], "CC(=O)Nc1ccccc1", ["Cl"]),
     "ketone-reduction": ("CC(=O)c1ccccc1", [], "CC(O)c1ccccc1", []),
     "aldehyde-reduction": ("O=Cc1ccccc1", [], "OCc1ccccc1", []),
@@ -198,12 +206,19 @@ CURATED = {
     # allyl alcohol rather than the nucleophile adduct the practical route traps.
     "dde-removal": ("CC(=C1C(=O)CC(C)(C)CC1=O)NC", ["NN"], "CN",
                     ["CC(=NN)C1C(=O)CC(C)(C)CC1=O"]),
+    "hydrazide-thioesterification": ("CC(=O)NN", ["CCS"], "CCSC(C)=O", ["NN"]),
+    "native-chemical-ligation": ("CC(=O)SCC", ["N[C@@H](CS)C(=O)N"],
+                                  "CC(=O)N[C@@H](CS)C(N)=O", ["CCS"]),
+    "cys-desulfurization": ("N[C@@H](CS)C(=O)O", ["CCS"],
+                             "C[C@H](N)C(=O)O", ["CC=S", "S"]),
+    "alloc-protection": ("CCN", ["C=CCOC(=O)ON1C(=O)CCC1=O"], "C=CCOC(=O)NCC",
+                          ["O=C1CCC(=O)N1O"]),
     "alloc-removal": ("C=CCOC(=O)NCC", ["O"], "CCN", ["C=CCO", "O=C=O"]),
     "allyl-ester-removal": ("C=CCOC(=O)C", ["O"], "CC(=O)O", ["C=CCO"]),
     "otmse-removal": ("C[Si](C)(C)CCOC(=O)C", ["O"], "CC(=O)O", ["C=C", "C[Si](C)(C)O"]),
     "odmab-removal": ("CC(=O)OCC1=CC=C(NC(=C2C(=O)CC(C)(C)CC2=O)CC(C)C)C=C1", ["NN", "O"],
                       "CC(=O)O", ["CC(C)CC(=NN)C1C(=O)CC(C)(C)CC1=O", "Nc1ccc(CO)cc1"]),
-    "c-terminal-aldehyde-ozonolysis": ("*NC(=O)C=CC(NC(=O)C)", ["[O]", "O=O", "CSC"],
+    "c-terminal-aldehyde-ozonolysis": ("*NC(=O)C=CC(NC(=O)C)", ["[O]O[O]", "CSC"],
                                        "CC(=O)NCC=O", ["*NC(=O)C=O", "CS(C)=O"]),
 }
 
@@ -286,6 +301,111 @@ class CuratedSet(unittest.TestCase):
         missing = named("ester-formation", "OC(=O)c1ccccc1")
         self.assertEqual(missing["error"], "no-match")
         self.assertIn("alcohol", missing["message"])
+
+    def test_a_multi_reagent_pattern_says_how_many_it_needs_and_how_many_it_got(self):
+        """A self-authored SMARTS may take more than one reagent, and the refusal has to say so.
+
+        The message was "This transformation needs a reagent and none was given" for every unfilled
+        slot: singular, and silent about the arity, so a three-component pattern given ONE reagent
+        was refused in the same words as one given none. Measured on the malonic ester synthesis,
+        whose alkylation is exactly that pattern — the pattern was right and the fix rounds went on
+        re-guessing it.
+        """
+        # malonate + hydroxide + alkyl halide: three reactant templates, so two reagents.
+        alkylation = ("[CX4;H2:1]([CX3:2](=[OX1:3])[OX2:4][CX4:5])[CX3:6](=[OX1:7])[OX2:8][CX4:9]"
+                      ".[OH1-:10].[CX4:11][Cl,Br,I:12]"
+                      ">>[CX4;H1:1]([CX3:2](=[OX1:3])[OX2:4][CX4:5])([CX3:6](=[OX1:7])[OX2:8][CX4:9])"
+                      "[CX4:11].[OH2:10].[Cl,Br,I-:12]")
+
+        def apply_with(reagents):
+            return apply(molecule="CCOC(=O)CC(=O)OCC", reagents=reagents,
+                         operation={"kind": "smarts", "smarts": alkylation})
+
+        none_given = apply_with([])
+        self.assertEqual(none_given["error"], "no-match")
+        self.assertIn("plus 2 reagents", none_given["message"])
+        self.assertIn("0 were given", none_given["message"])
+
+        one_given = apply_with(["[OH-]"])
+        self.assertEqual(one_given["error"], "no-match")
+        self.assertIn("1 was given", one_given["message"])
+        self.assertIn("position 2", one_given["message"])
+        # The two cases must not read alike; that sameness is the defect.
+        self.assertNotEqual(none_given["message"], one_given["message"])
+
+    def test_an_explicit_hydrogen_in_a_self_authored_pattern_is_named_as_the_fault(self):
+        """The malonic ester synthesis spent all six of its turns on this, 2026-11-06.
+
+        Its decarboxylation pattern ended `[CX3:10](=[OX1:11])[OX2:12][H:13]`. A carboxylic acid's
+        hydrogen is implicit in the graph, so the template matched nothing — and the refusal said
+        "does not apply to the carried molecule" and offered a curated alternative, both true and
+        both pointing at the molecule, which was never wrong. `[OX2H1:12]` in place of those two
+        atoms makes the same pattern run.
+        """
+        mol = "CCOC(=O)C(C)(CC)C(=O)O"
+        tail = "[CX3:10](=[OX1:11])"
+        head = "[CH3:1][C:2]([CH2:3][CH3:4])([CX3:5](=[OX1:6])[OX2:7][CH2:8][CH3:9])"
+        product = "[CH3:1][CH:2]([CH2:3][CH3:4])[CX3:5](=[OX1:6])[OX2:7][CH2:8][CH3:9].[O:12]=[C:10]=[O:11]"
+        with_h = apply(molecule=mol, operation={"kind": "smarts", "smarts": f"{head}{tail}[OX2:12][H:13]>>{product}"})
+        self.assertEqual(with_h["error"], "no-match")
+        self.assertIn("explicit hydrogen atom", with_h["message"])
+        self.assertIn("about the pattern, not the molecule", with_h["message"])
+
+        # The same pattern with the count inside the atom runs, which is what the note tells them.
+        fixed = apply(molecule=mol, operation={"kind": "smarts", "smarts": f"{head}{tail}[OX2H1:12]>>{product}"})
+        self.assertTrue(fixed.get("ok"), fixed.get("message"))
+        self.assertEqual(fixed["product"], "CCOC(=O)C(C)CC")
+
+    def test_atom_map_preserves_a_radical(self):
+        for marked in (False, True):
+            with self.subTest(marked=marked):
+                mol, marks = route_program._read("[CH3:903]", marked)
+                self.assertEqual(mol.GetAtomWithIdx(0).GetNumRadicalElectrons(), 1)
+                self.assertEqual(mol.GetAtomWithIdx(0).GetTotalNumHs(), 3)
+                self.assertEqual(marks, {0: 903} if marked else {})
+
+    def test_a_mark_does_not_change_what_a_pattern_does(self):
+        """Provenance must not change chemistry, and for one class of pattern it did.
+
+        A marked atom is serialised as a bracket atom — `[OH:903]`, `[CH3:901]` — purely because it
+        carries a map number, and a bracket atom's hydrogens are EXPLICIT. The malonic ester's
+        decarboxylation maps the acid's OH oxygen into the CO2 byproduct: written plainly the
+        hydrogen is implicit and RDKit drops it, giving `O=C=O`, but carried on `[OH:903]` the
+        hydrogen travels and gives `O=C=[OH]`, which fails sanitisation at valence 3. The outcome
+        was discarded and the step reported as "does not apply to the carried molecule" — so the
+        same pattern worked at step 1 and failed at step 4, invisibly. Measured 2026-11-06 after
+        that route spent all six of its turns on it, twice.
+        """
+        decarboxylate = ("[OX2H1:1][CX3:2](=[OX1:3])[C:4][CX3:5](=[OX1:6])[OX2H1:7]"
+                         ">>[OX2H1:1][CX3:2](=[OX1:3])[CH1:4].[C:5](=[O:6])=[O:7]")
+        operation = {"kind": "smarts", "smarts": decarboxylate}
+        plain = "CCC(C)(C(=O)O)C(=O)O"
+        # The same molecule as a HANDLE, with marks on the atoms an earlier step touched, which is
+        # exactly what the application carries from line to line.
+        handle = "C[CH2:902][C:902]([CH3:901])([C:903](=O)[OH:903])[C:903](=O)[OH:903]"
+
+        clean = apply(molecule=plain, operation=operation)
+        marked = apply(moleculeHandle=handle, operation=operation, markAs=904)
+        for label, out in (("plain", clean), ("marked", marked)):
+            with self.subTest(label):
+                self.assertTrue(out.get("ok"), f"{label}: {out.get('message')}")
+                self.assertEqual(out["product"], "CCC(C)C(=O)O")
+                self.assertEqual(out["coProducts"], ["O=C=O"], "the hydrogen must not ride into the CO2")
+
+    def test_the_hydrogen_note_is_silent_where_it_would_mislead(self):
+        # An H COUNT is the correct idiom and carries no explicit atom, so a pattern using one must
+        # never be accused of this; and a CURATED pattern is the package's to fix, so telling the
+        # author about it would be advice they cannot act on.
+        counts = apply(molecule="CC(=O)O", reagents=["CI"], operation={"kind": "smarts", "smarts":
+                       "[CX4;H2:1]([CX3:2]=[OX1:3])[CX3:4]=[OX1:5].[CH3:6][I:7]"
+                       ">>[CX4:1]([CH3:6])([CX3:2]=[OX1:3])[CX3:4]=[OX1:5].[I:7][H]"})
+        self.assertNotIn("explicit hydrogen", counts.get("message", ""))
+        curated = named("ester-hydrolysis", "c1ccccc1")
+        self.assertNotIn("explicit hydrogen", curated.get("message", ""))
+
+    def test_a_role_beginning_with_a_vowel_reads_as_an(self):
+        # "needs a amine" was in every such refusal, including the one a model is asked to act on.
+        self.assertIn("needs an amine", named("amide-formation", "CC(=O)O")["message"])
 
 
 class ProtectingGroups(unittest.TestCase):
@@ -559,6 +679,19 @@ class Describe(unittest.TestCase):
         self.assertNotIn("ketone", out["sites"])
         self.assertNotIn("nitro group", out["sites"])
         self.assertTrue(out["summary"].startswith("C9H10O3, 12 heavy atoms;"), out["summary"])
+
+    def test_aliphatic_amine_does_not_count_the_guanidine(self):
+        # Ac-Arg-Lys-OH: the arginine guanidine is a "free amine" by the broad phrase, but it is
+        # not an aliphatic amine and must not compete with the lysine NHS target.
+        out = route_program.handle({
+            "op": "describe",
+            "molecule": "CC(=O)N[C@@H](CCCNC(N)=N)C(=O)N[C@@H](CCCCN)C(=O)O",
+        })
+        self.assertTrue(out["ok"])
+        self.assertIn("guanidine", out["sites"])
+        self.assertIn("aliphatic amine", out["sites"])
+        self.assertIn("aliphatic amine", out["summary"])
+        self.assertNotIn("aliphatic amine (", out["summary"])
 
     def test_describe_says_when_a_phrase_cannot_discriminate(self):
         out = route_program.handle({"op": "describe", "molecule": "CCOC(=O)c1ccc(C(=O)OCC)cc1"})
@@ -1273,10 +1406,10 @@ class FamilyVerbs(unittest.TestCase):
         return apply(molecule=molecule, operation={"kind": "named", "id": "n-deprotect"})
 
     def test_it_picks_the_group_the_molecule_actually_carries(self):
-        for label, molecule, phrase in (
-            ("cbz", "O=C(OCc1ccccc1)NCC(=O)OC", "cbz carbamate"),
-            ("boc", "CC(C)(C)OC(=O)NCC(=O)OC", "boc carbamate"),
-            ("fmoc", "O=C(OCC1c2ccccc2-c2ccccc21)NCC(=O)OC", "fmoc carbamate"),
+        for label, molecule, phrase, member in (
+            ("cbz", "O=C(OCc1ccccc1)NCC(=O)OC", "cbz carbamate", "cbz-removal"),
+            ("boc", "CC(C)(C)OC(=O)NCC(=O)OC", "boc carbamate", "boc-removal"),
+            ("fmoc", "O=C(OCC1c2ccccc2-c2ccccc21)NCC(=O)OC", "fmoc carbamate", "fmoc-removal"),
         ):
             with self.subTest(label):
                 out = self.deprotect(molecule)
@@ -1284,6 +1417,10 @@ class FamilyVerbs(unittest.TestCase):
                 # The member's own site, not the family's: the family declares none.
                 self.assertEqual(out["site"]["phrase"], phrase)
                 self.assertEqual(out["product"], self.GLY_OME)
+                # And the member is NAMED machine-readably, not only through its site phrase. The
+                # report records this id as the step's transform and the hazard bridge looks that id
+                # up, so a reply that named only the family left every gate on the step silent.
+                self.assertEqual(out["applied"], member)
 
     def test_two_different_groups_are_refused_rather_than_guessed(self):
         # Fmoc-Lys(Boc)-OH, from the user's own prompts. Which group the route means is intent, and
@@ -1314,6 +1451,27 @@ class FamilyVerbs(unittest.TestCase):
         out = apply(molecule="O=C(OCc1ccccc1)NCC(=O)OC",
                     operation={"kind": "named", "id": "boc-removal"})
         self.assertEqual(out["error"], "absent-site")
+
+    def test_applied_is_absent_when_no_member_was_chosen(self):
+        """`applied` means "the member the toolkit picked", so it appears nowhere else.
+
+        An explicit member was not picked and a refusal picked nothing. Inventing the key on either
+        would make it indistinguishable from a real dispatch, and the app's adapter prefers the key
+        when it is there -- so the report would record an id the toolkit never applied.
+        """
+        explicit = apply(molecule="CC(C)(C)OC(=O)NCC(=O)OC",
+                         operation={"kind": "named", "id": "boc-removal"})
+        self.assertTrue(explicit.get("ok"), explicit)
+        self.assertNotIn("applied", explicit)
+
+        for label, molecule in (
+            ("two groups", "O=C(OCC1c2ccccc2-c2ccccc21)N[C@@H](CCCCNC(=O)OC(C)(C)C)C(=O)O"),
+            ("no group", self.GLY_OME),
+        ):
+            with self.subTest(label):
+                out = self.deprotect(molecule)
+                self.assertFalse(out.get("ok"), out)
+                self.assertNotIn("applied", out)
 
 
 class EveryMatchingSite(unittest.TestCase):
@@ -1395,6 +1553,29 @@ class EveryMatchingSite(unittest.TestCase):
                 self.assertEqual(out["appliedTimes"], 2)
 
 
+_SUPPORT = "#0"
+_SUPPORT_ATOM = re.compile(r"\[#0[^\]]*\]")
+
+
+def _support_loaders(rows):
+    """Transforms that put a molecule ONTO the support, which the curated set must not contain.
+
+    A bare support (`#0`, the dummy atom) on both sides is the release direction: the molecule is
+    already anchored and the transformation breaks the bond to the resin. A `#0` in the products
+    with none in the reactants is the loading direction, and a program cannot use it: its only way
+    in is a monomer that is already anchored.
+    """
+    loaders = []
+    for entry in rows:
+        smarts = entry.get("smarts") if isinstance(entry, dict) else ""
+        if not smarts or _SUPPORT not in smarts:
+            continue
+        left, _, right = smarts.partition(">>")
+        if _SUPPORT in right and _SUPPORT not in left:
+            loaders.append(entry)
+    return loaders
+
+
 class NoWayOntoABareSupport(unittest.TestCase):
     """SPPS-FIXES-2026-10-17 fix 2. A program-mode route cannot load a bare support: the curated set
     has no transformation that does it, so the only start is the monomer already anchored.
@@ -1444,26 +1625,37 @@ class NoWayOntoABareSupport(unittest.TestCase):
         self.assertIn("*O", out["message"])
 
     def test_no_curated_transformation_puts_a_molecule_onto_a_support(self):
-        """The whole table, not just the one the model reached for. The two release transforms
-        (`resin-cleavage`, `resin-cleavage-amide`) mention a dummy atom, and only in the release
-        direction: dummy on the left, dummy on the left of the product too, with the ester or amide
-        broken rather than made."""
-        loaders = []
-        table = route_program._transforms()
-        self.assertTrue(table.get("ok"), table)
-        entries = table["transforms"]
-        entries = list(entries.values()) if isinstance(entries, dict) else list(entries)
-        self.assertGreater(len(entries), 40, "the whole curated table loaded, not a stub")
-        for entry in entries:
-            smarts = entry.get("smarts", "") if isinstance(entry, dict) else ""
-            if "#0" not in smarts:
-                continue
-            left, _, right = smarts.partition(">>")
-            # A loader would introduce the dummy's bond on the product side: a support appearing
-            # only in the products, or an ester to the dummy formed rather than broken.
-            if "#0" in right and "#0" not in left:
-                loaders.append(entry)
-        self.assertEqual(loaders, [], f"a transformation now loads a bare support: {loaders}")
+        """The whole table, read where the engine reads it -- not through `_transforms()`.
+
+        This used to read `route_program._transforms()`, whose entries carry id, summary, site and
+        siteSlots and no `smarts` at all. Every entry was skipped for having no dummy atom, the
+        loop below never ran, and the assertion compared two empty lists no matter what the file
+        said: a test of "no curated transformation loads the support" that no curated
+        transformation could ever fail. Measured on this table: 70 rows, 6 carrying `#0`, 0 loaders.
+        """
+        rows = route_program._tables()["order"]
+        self.assertGreater(len(rows), 40, "the whole curated table loaded, not a stub")
+        carriers = {t["id"] for t in rows if _SUPPORT in (t.get("smarts") or "")}
+        # Positive control: the rows this test exists for were actually examined. Without it a
+        # `smarts` key that moves or disappears empties the loop and the test is vacuous again,
+        # which is the defect this repairs. Named ids rather than a count, so curating a further
+        # release transform does not turn this red for the wrong reason.
+        self.assertIn("resin-cleavage", carriers)
+        self.assertIn("resin-cleavage-amide", carriers)
+        loaders = [t["id"] for t in _support_loaders(rows)]
+        self.assertEqual(loaders, [], f"a curated transformation now loads a bare support: {loaders}")
+
+    def test_the_support_loader_detector_fires_on_a_mutated_real_transform(self):
+        """The negative control, on a real row rather than a convenient synthetic: drop the carried
+        support from `resin-cleavage`'s reactant side, which is exactly what a resin-loading
+        transform would look like, and the detector has to name it."""
+        rows = [dict(t) for t in route_program._tables()["order"]]
+        row = next(t for t in rows if t["id"] == "resin-cleavage")
+        left, sep, right = row["smarts"].partition(">>")
+        mutated = _SUPPORT_ATOM.sub("", left, count=1) + sep + right
+        self.assertNotEqual(mutated, row["smarts"], "the reactant-side support was there to drop")
+        row["smarts"] = mutated
+        self.assertEqual([t["id"] for t in _support_loaders(rows)], ["resin-cleavage"])
 
     def test_the_anchored_start_this_leaves_as_the_only_way_in_does_work(self):
         """And the start the rule tells the model to write really runs, so the advice is sound."""
