@@ -2611,38 +2611,7 @@ def _opsin_local(opsin_dir, names):
     return out
 
 
-_LOCAL_EXTENSION = False  # not-yet-looked-up; becomes the module or None after the first lookup
-
-
-def _local_extension():
-    """The optional local worker extension (`worker_local`), or None when the package ships without
-    one. Looked up once. A local build keeps the module beside this file; -I keeps this directory
-    off sys.path, so it is added the way the other local imports here do. Released builds carry no
-    such module and this stays None, so the dispatch below it is a no-op."""
-    global _LOCAL_EXTENSION
-    if _LOCAL_EXTENSION is not False:
-        return _LOCAL_EXTENSION
-    here = os.path.dirname(os.path.abspath(__file__))
-    if here not in sys.path:
-        sys.path.insert(0, here)
-    try:
-        import worker_local
-        _LOCAL_EXTENSION = worker_local
-    except ImportError:
-        _LOCAL_EXTENSION = None
-    return _LOCAL_EXTENSION
-
-
 def handle(request):
-    # An optional local-only extension handles request keys this published worker does not ship
-    # (e.g. a local route generator). It is absent from released builds, so this is a no-op then.
-    # Given this module, it can reuse the tables and helpers here; it returns a response to claim
-    # the request, or None to decline — then the core handlers below run as usual.
-    extension = _local_extension()
-    if extension is not None:
-        handled = extension.handle(request, sys.modules[__name__])
-        if handled is not None:
-            return handled
     if "routeProgram" in request:
         # -I keeps this file's directory off sys.path, so the module beside it is put there, as
         # _compat_tables does for its own table.

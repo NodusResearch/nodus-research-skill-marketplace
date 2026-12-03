@@ -1,7 +1,6 @@
 import { MAX_LABEL_NAME_CHARS, MAX_SPECIES_CHARS, maxLabelsPerStep, maxLabelsTotal, maxNames, maxQuestionChars, SCHEMA_CEILINGS, type ChemistryCapBudget } from './engine/chemistryLimits';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createRequire } from 'node:module';
 import { bindHost, completeText, host, type CapabilityHost } from './engine/host';
 import { nameStructureBySmiles, resolveChemistryIntent, resolveNameReferences, resolveSpeciesName, type SpeciesNameResolution, type SpeciesStructureName, type ChemistryIdentityDependencies, MAX_CHEMICAL_NAME} from './engine/chemistryIdentity';
 import { chemistryDependencies } from './deps';
@@ -72,32 +71,6 @@ const REACTIONS_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)),
 function pythonFailure(what: string, run: { code: number; stderr: string }): string {
   const last = run.stderr.trim().split('\n').filter(Boolean).at(-1)?.slice(0, 300);
   return `${what} (exit ${run.code}${last ? `: ${last}` : ''}).`;
-}
-
-// Optional local-only tool handlers. A local build may add tools this published worker does not
-// ship — their handler lives in a sibling `worker-local.cjs` and their declaration is injected
-// into the capability manifest at build time (see build.mjs). A released package carries no such
-// file, so `loadLocalTools` returns null and the dispatch below it is a no-op. The module is
-// required by a computed path so the bundler leaves it alone, and it is given the Python bridge it
-// needs rather than importing worker internals, so it stays a thin, self-contained handler.
-interface LocalToolContext {
-  host: CapabilityHost;
-  runtimeId: string;
-  script: string;
-  pythonFailure: typeof pythonFailure;
-}
-interface LocalToolModule {
-  handle(toolId: string, input: unknown, ctx: LocalToolContext): Promise<Awaited<ReturnType<typeof checkCompatibility>> | undefined>;
-}
-let localTools: LocalToolModule | null | undefined;
-function loadLocalTools(): LocalToolModule | null {
-  if (localTools !== undefined) return localTools;
-  try {
-    localTools = createRequire(import.meta.url)('./worker-local.cjs') as LocalToolModule;
-  } catch {
-    localTools = null;
-  }
-  return localTools;
 }
 
 interface ChatNode { id: string; kind: 'prose' | 'fence'; fence?: string; content: string; complete: boolean }
@@ -178,13 +151,6 @@ export default function createWorker(capabilityHost: CapabilityHost) {
       // Its `steps` are objects (reactants, products, reagents), not verify-route's equation strings.
       if (toolId === 'check-compatibility') return checkCompatibility(input as unknown as { steps?: CompatibilityStepInput[]; textbookDir?: string });
       if (toolId === 'aggregation-advisory') return aggregationAdvisory(input as unknown as { target?: string });
-      // An optional local build may handle further tool ids (e.g. a local route generator); a
-      // released package has no such module and this is skipped.
-      const local = loadLocalTools();
-      if (local) {
-        const handled = await local.handle(toolId, input, { host: host(), runtimeId: REACTIONS_RUNTIME_ID, script: REACTIONS_SCRIPT, pythonFailure });
-        if (handled !== undefined) return handled;
-      }
       if (toolId !== 'compile') throw new Error(`Unknown tool: ${toolId}`);
       const question = input.question ?? '';
       const notices: Array<Record<string, unknown>> = [];
@@ -1037,9 +1003,7 @@ async function verifyRouteProgram(input: RouteProgramInput, cache: ReferenceCach
     const overLine = parsed.program.lines.filter((line) => line.kind === 'apply')[ceiling]!;
     return artifact({
       steps: [], links: [], isolated: [], continuous: false,
-      // A word rather than a sentence for what the application cannot derive from `blocked`: the
-      // chain WAS generated and was never checked. Read by `invokeRouteProgram` in the application
-      // so its chip names that fact instead of blaming the generator for refusing the request.
+      // A machine-readable reason for callers that distinguish length refusals.
       refusal: 'too-long',
       blocked: [`Line ${overLine.line}: the program has ${applies} transformations and this turn's route audit accepts at most ${ceiling} steps — one audit step per transformation, with the limit raised above 96 only by a larger model context window. Nothing was executed, so no equation was checked. Split the route into fragments and send one program per fragment, each at or under ${ceiling} transformations; a linear chain cannot be shortened by editing a line. If this target cannot be split, say so in your answer instead of re-sending the same program.`],
     }, "Route program is too long for this turn's route audit");

@@ -2227,28 +2227,33 @@ test('a step that inverts a stereocentre is refused, though its equation balance
   assert.ok(!kept.steps[0].differences.join(' ').includes('inverts a stereocentre'));
 });
 
-test('N-terminal Cys acylation by NCL is not reported as an inversion', async () => {
-  // The NCL S-to-N shift acylates the acceptor Cys N-terminus. The alpha geometry is untouched;
-  // CIP ranks the N-substituent differently, so the stereo audit must match the other branches.
-  const kept = await lib.auditRoute({
-    steps: ['N[C@@H](CS)C(=O)O.CC(=O)SCC>>CC(=O)N[C@@H](CS)C(=O)O.CCS'],
-  });
-  assert.equal(kept.steps[0].balanced, true, JSON.stringify(kept.steps[0].differences));
-  assert.ok(!(kept.steps[0].stereoProblem ?? '').match(/inverts a stereocentre/),
-    kept.steps[0].stereoProblem);
-});
+const stereoRetentionCases = [
+  {
+    label: 'N-terminal cysteine acylation',
+    reactants: 'N[C@@H](CS)C(=O)O.CC(=O)SCC',
+    retained: 'CC(=O)N[C@@H](CS)C(=O)O.CCS',
+    inverted: 'CC(=O)N[C@H](CS)C(=O)O.CCS',
+  },
+  {
+    label: 'cysteine-to-alanine desulfurization',
+    reactants: 'N[C@@H](CS)C(=O)O.CCS',
+    retained: 'C[C@H](N)C(=O)O.S.CC=S',
+    inverted: 'C[C@@H](N)C(=O)O.S.CC=S',
+  },
+];
 
-test('Cys to Ala desulfurization is not reported as an inversion', async () => {
-  // Cys alpha is (R) or (S) depending on the rest of the chain; replacing the Cβ–SH branch with
-  // Cβ–H3 changes CIP priority, not the alpha geometry. The curated desulfurization transform must
-  // therefore not be refused as an epimerisation.
-  const kept = await lib.auditRoute({
-    steps: ['N[C@@H](CS)C(=O)O.CCS>>C[C@H](N)C(=O)O.S.CC=S'],
+for (const { label, reactants, retained, inverted } of stereoRetentionCases) {
+  test(`route audit distinguishes stereochemical retention and inversion in ${label}`, async () => {
+    const kept = await lib.auditRoute({ steps: [`${reactants}>>${retained}`] });
+    assert.equal(kept.steps[0].balanced, true);
+    assert.equal(kept.steps[0].stereoProblem ?? null, null);
+
+    const flipped = await lib.auditRoute({ steps: [`${reactants}>>${inverted}`] });
+    assert.equal(flipped.steps[0].balanced, true);
+    assert.match(flipped.steps[0].stereoProblem ?? '', /inverts a stereocentre/);
+    assert.equal(flipped.continuous, false);
   });
-  assert.equal(kept.steps[0].balanced, true, JSON.stringify(kept.steps[0].differences));
-  assert.ok(!(kept.steps[0].stereoProblem ?? '').match(/inverts a stereocentre/),
-    kept.steps[0].stereoProblem);
-});
+}
 
 test('desymmetrising a molecule is not reported as an inversion', async () => {
   // Measured 2026-10-12, and it cost two runs. cis-decalin-2,7-dione is C2-symmetric, so CIP can

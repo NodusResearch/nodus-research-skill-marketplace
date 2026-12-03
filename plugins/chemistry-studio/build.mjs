@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildPlugin } from '../../scripts/build-plugin.mjs';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 // `fileURLToPath`, not `.pathname`: on Windows a file URL's pathname is `/C:/…`,
 // whose leading slash makes every path built from it point at a directory that is not
@@ -56,48 +56,19 @@ if (fs.existsSync(lockRoot)) {
   }
 }
 
-const entries = {
-  'capabilities/chemistry/worker.js': 'src/worker.ts',
-  'capabilities/chemistry/validator.js': 'src/validator.ts',
-};
-
-// Optional local-only overlay. A developer may keep tools out of the published package by placing
-// them under _local/ (git-ignored, absent from a clean checkout and from CI). When present it adds
-// bundle entries and files, and injects its tools into the capability manifest for THIS build only
-// — the committed manifest is restored afterwards, so it never names a local tool. A distributed
-// build has no _local/ and carries none of it. See _local/README.md.
-let restoreManifest;
-const overlayPath = path.join(root, '_local', 'overlay.mjs');
-if (fs.existsSync(overlayPath)) {
-  const overlay = (await import(pathToFileURL(overlayPath).href)).default;
-  Object.assign(entries, overlay.entries ?? {});
-  Object.assign(extraFiles, overlay.extraFiles ?? {});
-  if (overlay.capabilityTools?.length && overlay.capabilityFile) {
-    const capPath = path.join(root, overlay.capabilityFile);
-    const original = fs.readFileSync(capPath, 'utf8');
-    const capability = JSON.parse(original);
-    capability.tools = [...capability.tools, ...overlay.capabilityTools];
-    fs.writeFileSync(capPath, `${JSON.stringify(capability, null, 2)}\n`);
-    restoreManifest = () => fs.writeFileSync(capPath, original);
-  }
-}
-
-let built;
-try {
-  built = await buildPlugin({
-    root,
-    entries,
-    extraFiles,
-    external: ['@rdkit/rdkit', 'node-tikzjax'],
-    define: { 'globalThis.__CHEMISTRY_INSTRUCTIONS__': JSON.stringify(instructions) },
-    // Vendored with their own transitive dependencies, under vendor/node_modules so Node's
-    // own resolution finds them from the package's vendor root.
-    vendorPackages: ['@rdkit/rdkit', 'node-tikzjax'],
-    // No target: nothing in this package varies by platform. RDKit is WebAssembly and the
-    // rest is JavaScript and data, which is why the four archives 2.0.0 published held
-    // byte-identical code. `buildPlugin` defaults to `any`, and the manifest declares it.
-  });
-} finally {
-  if (restoreManifest) restoreManifest();
-}
-export default [built];
+export default [await buildPlugin({
+  root,
+  entries: {
+    'capabilities/chemistry/worker.js': 'src/worker.ts',
+    'capabilities/chemistry/validator.js': 'src/validator.ts',
+  },
+  extraFiles,
+  external: ['@rdkit/rdkit', 'node-tikzjax'],
+  define: { 'globalThis.__CHEMISTRY_INSTRUCTIONS__': JSON.stringify(instructions) },
+  // Vendored with their own transitive dependencies, under vendor/node_modules so Node's
+  // own resolution finds them from the package's vendor root.
+  vendorPackages: ['@rdkit/rdkit', 'node-tikzjax'],
+  // No target: nothing in this package varies by platform. RDKit is WebAssembly and the
+  // rest is JavaScript and data, which is why the four archives 2.0.0 published held
+  // byte-identical code. `buildPlugin` defaults to `any`, and the manifest declares it.
+})];

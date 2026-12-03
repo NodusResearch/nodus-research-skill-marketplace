@@ -356,6 +356,14 @@ class CuratedSet(unittest.TestCase):
         self.assertTrue(fixed.get("ok"), fixed.get("message"))
         self.assertEqual(fixed["product"], "CCOC(=O)C(C)CC")
 
+    def test_atom_map_preserves_a_radical(self):
+        for marked in (False, True):
+            with self.subTest(marked=marked):
+                mol, marks = route_program._read("[CH3:903]", marked)
+                self.assertEqual(mol.GetAtomWithIdx(0).GetNumRadicalElectrons(), 1)
+                self.assertEqual(mol.GetAtomWithIdx(0).GetTotalNumHs(), 3)
+                self.assertEqual(marks, {0: 903} if marked else {})
+
     def test_a_mark_does_not_change_what_a_pattern_does(self):
         """Provenance must not change chemistry, and for one class of pattern it did.
 

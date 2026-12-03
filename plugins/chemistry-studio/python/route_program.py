@@ -213,57 +213,12 @@ def _read(smiles, marked):
         number = atom.GetAtomMapNum()
         if not number:
             continue
-        # AN ATTACHMENT LABEL WHOSE HYDROGEN COUNT EXCLUDES THE BOND IT STANDS FOR MUST BE
-        # CLOSED WITH HYDROGEN, or the molecule is one hydrogen light per label and RDKit
-        # never complains. The library writes `K-Ac` as
-        # `[CH2:3]C(=O)NCCCC[C@H]([NH2:1])[C:2](=O)O`: the acetyl carbon carries two hydrogens
-        # and one neighbour, so the map stands for the missing third bond. Read here it became
-        # a carbene — MEASURED 2026-12-02, `[CH2]C(=O)NCCCC[C@H](N)C(=O)O`, one radical, and
-        # it SANITISES, so nothing downstream reports a fault.
-        #
-        # This is the same defect `peptide_assemble._fragment` fixes on the assembly side,
-        # where it put fourteen compounds exactly 1.008 Da under their printed mass and seven
-        # near 2.016. 29 library rows are in this class: every bivalent linker (`pBX`, `ene`,
-        # `ane`, `mDBX`...), every single-label cap, and the acetyl residues.
-        #
-        # It fires in BOTH modes, which is why it is here rather than in the else branch.
-        # MARK_MIN is 1, so a library label IS a mark: the marked branch below reaches it and
-        # restores implicit hydrogens, but it never clears the radical electrons, and RDKit
-        # recomputes the same `[CH2]` from them. Clearing them is the half that was missing.
-        #
-        # Narrow by construction: only mapped atoms, and only where a radical is what the
-        # label left behind. A provenance mark on a complete atom has none — `[OH:903]`,
-        # `[CH3:901]`, `[NH2:1]` and the carboxyl `[C:2](=O)O` all close at the right valence
-        # — so none of them is touched and the behaviour fixed in d65fa53 is unchanged.
-        radicals = atom.GetNumRadicalElectrons()
-        if radicals:
-            atom.SetNoImplicit(True)
-            atom.SetNumExplicitHs(atom.GetNumExplicitHs() + radicals)
-            atom.SetNumRadicalElectrons(0)
-            rebuilt = True
         if marked and _is_mark(number):
             marks[atom.GetIdx()] = number
-            # A MARKED atom is serialised as a bracket atom — `[OH:903]`, `[CH3:901]` — purely
-            # because it carries a map number, and a bracket atom's hydrogens are EXPLICIT with
-            # `noImplicit` set. That is a different molecule to RDKit than the same atom written
-            # plainly, and the difference leaks into reaction products:
-            #
-            # MEASURED 2026-11-06 on the malonic ester. Its decarboxylation maps the acid's OH
-            # oxygen into the carbon dioxide byproduct. Written plainly the hydrogen is implicit
-            # and RDKit drops it, giving `O=C=O`; carried on a marked `[OH:903]` the hydrogen
-            # travels, giving `O=C=[OH]`, which fails sanitisation at valence 3 — so the outcome
-            # was discarded and the step was reported as "does not apply to the carried molecule".
-            # The same pattern therefore worked at step 1 and failed at step 4 for a reason the
-            # author could not see, which cost that route every one of its six turns, twice.
-            #
-            # Restoring implicit hydrogens on marked atoms makes a marked molecule behave as the
-            # unmarked one does, which is the whole premise of marks: provenance must not change
-            # chemistry. Aromatic atoms are left alone — an `[nH]` needs its explicit hydrogen for
-            # aromaticity to perceive, and clearing it would break the ring instead of a product.
-            # `not radicals`: when the block above closed an attachment label, the hydrogen
-            # count it set is the correct one and must not be zeroed here. Zeroing it would
-            # hand the valence calculation back to RDKit, which reproduces the carbene.
-            if not radicals and not atom.GetIsAromatic() and atom.GetNoImplicit():
+            # Marks can turn implicit hydrogens into bracketed explicit hydrogens.
+            # Restore implicit valence for ordinary atoms so adding provenance does
+            # not change reaction matching. Preserve radicals and aromatic atoms.
+            if not atom.GetNumRadicalElectrons() and not atom.GetIsAromatic() and atom.GetNoImplicit():
                 atom.SetNoImplicit(False)
                 atom.SetNumExplicitHs(0)
                 rebuilt = True
